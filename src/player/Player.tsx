@@ -125,7 +125,10 @@ const TOOL_SPEED: Record<number, number> = {
 
 const Player: React.FC = () => {
     const { camera } = useThree();
+    const rendererCanvas = useThree((state) => state.gl.domElement);
     const keys = useKeyboard();
+    const isMobile = useGameStore((s) => s.isMobile);
+    const mouseSensitivity = useGameStore((s) => s.settings.sensitivity);
     const rbRef = useRef<RapierRigidBody>(null);
     const velocity = useRef(new THREE.Vector3());
     const onGround = useRef(false);
@@ -164,6 +167,7 @@ const Player: React.FC = () => {
     const coyoteTimer = useRef(0);
     const jumpBufferTimer = useRef(0);
     const jumpHeldLast = useRef(false);
+    const dropHeldLast = useRef(false);
     const crouchVisualOffset = useRef(0);
     const stepVisualOffset = useRef(0);
     const leftMouseHeld = useRef(false);
@@ -239,6 +243,38 @@ const Player: React.FC = () => {
         return () => window.removeEventListener('player-impulse', handleImpulse as EventListener);
     }, []);
 
+    useEffect(() => {
+        const applyLook = (deltaX: number, deltaY: number, scale: number) => {
+            const state = useGameStore.getState();
+            if (state.screen !== 'playing' || state.activeOverlay !== 'none' || state.isChatOpen) return;
+            camera.rotation.order = 'YXZ';
+            camera.rotation.y -= deltaX * state.settings.sensitivity * scale;
+            camera.rotation.x = THREE.MathUtils.clamp(
+                camera.rotation.x - deltaY * state.settings.sensitivity * scale,
+                -Math.PI / 2 + 0.01,
+                Math.PI / 2 - 0.01,
+            );
+        };
+        const onGamepadLook = (event: Event) => {
+            const { x, y, deltaSeconds } = (event as CustomEvent<{
+                x: number;
+                y: number;
+                deltaSeconds: number;
+            }>).detail;
+            applyLook(x, y, Math.min(0.1, deltaSeconds) * 2.8);
+        };
+        const onTouchLook = (event: Event) => {
+            const { x, y } = (event as CustomEvent<{ x: number; y: number }>).detail;
+            applyLook(x, y, 0.0025);
+        };
+        window.addEventListener('game-look', onGamepadLook);
+        window.addEventListener('touch-look', onTouchLook);
+        return () => {
+            window.removeEventListener('game-look', onGamepadLook);
+            window.removeEventListener('touch-look', onTouchLook);
+        };
+    }, [camera]);
+
     // ─── Block Lookup Cache (Cleared per frame) ────────────
     const blockCache = useRef(new Map<string, number>());
     const getCachedBlock = useCallback((bx: number, by: number, bz: number) => {
@@ -270,7 +306,7 @@ const Player: React.FC = () => {
     }, [getCachedBlock]);
 
     // ─── Raycast ───────────────────────────────────────────
-    const raycastBlock = useCallback((): { block: [number, number, number]; place: [number, number, number] } | null => {
+    const raycastBlock = useCallback((): { block: [number, number, number]; place: [number, number, number]; distance: number } | null => {
         const dir = rayDirRef.current;
         camera.getWorldDirection(dir);
         const origin = camera.position;
@@ -290,7 +326,7 @@ const Player: React.FC = () => {
         while (distance <= REACH) {
             const type = getCachedBlock(bx, by, bz);
             if (type && BLOCK_DATA[type]?.solid) {
-                return { block: [bx, by, bz], place: [placeX, placeY, placeZ] };
+                return { block: [bx, by, bz], place: [placeX, placeY, placeZ], distance };
             }
 
             const nextDistance = Math.min(maxX, maxY, maxZ);
@@ -323,7 +359,8 @@ const Player: React.FC = () => {
     useEffect(() => {
         const onMouseDown = (e: MouseEvent) => {
             const s = storeRef.current;
-            if (!s.isLocked || s.activeOverlay !== 'none' || s.screen !== 'playing') return;
+            if ((!s.isLocked && !s.isMobile && !s.settings.showTouchControlsOnDesktop && e.detail !== 1) ||
+                s.activeOverlay !== 'none' || s.screen !== 'playing') return;
 
             const selected = s.getSelectedBlock();
             const hit = raycastBlock();
@@ -334,6 +371,7 @@ const Player: React.FC = () => {
                 miningHeld.current = true;
                 // ── Break Block or Attack Mob ──
                 const dir = camera.getWorldDirection(new THREE.Vector3());
+                const attackOrigin = camera.getWorldPosition(new THREE.Vector3());
                 // Use ID-based damage map for accuracy
                 let damage = selected ? (WEAPON_DAMAGE[selected] ?? 2) : 2;
                 // Sharpness enchant: +0.5 per level (rounds to +1 per 2 levels)
@@ -341,9 +379,10 @@ const Player: React.FC = () => {
                 const sharpLevel = (heldSlotForAtk as any)?.sharpness ?? 0;
                 if (sharpLevel > 0) damage += Math.ceil(sharpLevel * 0.5);
 
+                const mobReach = Math.max(0, Math.min(3, (hit?.distance ?? 3) - 0.03));
                 const hitMob = attackMob(
-                    pos.current.x, pos.current.y, pos.current.z,
-                    [dir.x, dir.y, dir.z], damage
+                    attackOrigin.x, attackOrigin.y, attackOrigin.z,
+                    [dir.x, dir.y, dir.z], damage, mobReach
                 );
 
                 if (hitMob) {
@@ -598,7 +637,7 @@ const Player: React.FC = () => {
         const onMid = (e: MouseEvent) => {
             if (e.button !== 1) return;
             const s = storeRef.current;
-            if (!s.isLocked || s.activeOverlay !== 'none') return;
+            if ((!s.isLocked && e.detail !== 1) || s.activeOverlay !== 'none') return;
             const hit = raycastBlock();
             if (hit) {
                 const type = s.getBlock(hit.block[0], hit.block[1], hit.block[2]);
@@ -639,7 +678,10 @@ const Player: React.FC = () => {
 
     useFrame((_, rawDelta) => {
         const s = storeRef.current;
-        if (s.activeOverlay !== 'none' || !s.isLocked || s.screen !== 'playing') return;
+        const currentKeys = keys.current ?? {};
+        if (s.activeOverlay !== 'none' ||
+            (!s.isLocked && !s.isMobile && !s.settings.showTouchControlsOnDesktop && !currentKeys.__gamepadActive) ||
+            s.screen !== 'playing') return;
 
         // Clear cache at the start of the frame so physics/raycasts always see fresh data
         blockCache.current.clear();
@@ -705,6 +747,21 @@ const Player: React.FC = () => {
             right.crossVectors(flatForward, UP_VEC.current).normalize();
 
             const k = keys.current ?? {};
+            const dropPressed = !!k.KeyQ;
+            if (dropPressed && !dropHeldLast.current && mode !== 'spectator') {
+                const slot = s.hotbar[s.hotbarSlot];
+                if (slot?.id && slot.count > 0) {
+                    const direction = camera.getWorldDirection(rayDirRef.current);
+                    s.addDroppedItem(
+                        slot.id,
+                        [p.x + direction.x * 0.8, p.y - 0.2 + direction.y * 0.8, p.z + direction.z * 0.8],
+                        [direction.x * 2, 1.5 + direction.y * 2, direction.z * 2],
+                    );
+                    s.consumeHotbarItem(s.hotbarSlot);
+                    playSound('pop');
+                }
+            }
+            dropHeldLast.current = dropPressed;
             const jumpHeld = !!k.Space;
             const jumpPressed = jumpHeld && !jumpHeldLast.current;
             const jumpReleased = !jumpHeld && jumpHeldLast.current;
@@ -1130,7 +1187,7 @@ const Player: React.FC = () => {
             if (mode === 'survival' && isSprinting && (Math.abs(vel.x) > 0.5 || Math.abs(vel.z) > 0.5)) {
                 sprintDrainTimer.current += dt;
                 if (sprintDrainTimer.current > 1) {
-                    s.setHunger(Math.max(0, s.hunger - SPRINT_HUNGER_RATE));
+                    s.consumeFood(SPRINT_HUNGER_RATE);
                     sprintDrainTimer.current = 0;
                 }
             } else {
@@ -1142,7 +1199,7 @@ const Player: React.FC = () => {
                 regenTimer.current += dt;
                 if (regenTimer.current > 4) {
                     s.setHealth(s.health + 1);
-                    s.setHunger(Math.max(0, s.hunger - 0.5));
+                    s.consumeFood(0.5);
                     regenTimer.current = 0;
                 }
             } else {
@@ -1535,10 +1592,12 @@ const Player: React.FC = () => {
     return (
         <>
             <PointerLockControls
+                domElement={rendererCanvas}
                 selector="canvas"
+                enabled={!isMobile}
                 onLock={handlePointerLock}
                 onUnlock={handlePointerUnlock}
-                pointerSpeed={1.0}
+                pointerSpeed={mouseSensitivity * 2}
             />
             <RigidBody ref={rbRef} type="kinematicPosition" colliders="cuboid" args={[PLAYER_WIDTH, PLAYER_COLLIDER_HEIGHT / 2, PLAYER_WIDTH]}>
                 <mesh visible={false}>

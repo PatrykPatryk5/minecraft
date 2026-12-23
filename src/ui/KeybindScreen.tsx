@@ -8,19 +8,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import useGameStore from '../store/gameStore';
 import type { Keybinds } from '../store/gameStore';
+import { useTranslation } from '../i18n/localization';
 
 const KEYBIND_LABELS: Record<string, string> = {
-    forward: 'Do przodu',
-    backward: 'Do tyłu',
-    left: 'W lewo',
-    right: 'W prawo',
-    jump: 'Skok',
-    sprint: 'Sprint',
-    sneak: 'Kucanie',
-    inventory: 'Ekwipunek',
-    drop: 'Wyrzuć',
-    chat: 'Czat',
-    command: 'Polecenie',
+    forward: 'controls.forward',
+    backward: 'controls.backward',
+    left: 'controls.left',
+    right: 'controls.right',
+    jump: 'controls.jump',
+    sprint: 'controls.sprint',
+    sneak: 'controls.sneak',
+    inventory: 'controls.inventory',
+    drop: 'controls.drop',
+    chat: 'controls.chat',
+    command: 'controls.command',
 };
 
 const KEY_DISPLAY: Record<string, string> = {
@@ -38,6 +39,7 @@ function displayKey(code: string): string {
 }
 
 const KeybindScreen: React.FC = () => {
+    const t = useTranslation();
     const screen = useGameStore((s) => s.screen);
     const setScreen = useGameStore((s) => s.setScreen);
     const settings = useGameStore((s) => s.settings);
@@ -83,24 +85,24 @@ const KeybindScreen: React.FC = () => {
         <div className="main-menu">
             <div className="menu-bg" />
             <div className="menu-content">
-                <div className="screen-title">🎮 Sterowanie</div>
+                <div className="screen-title">🎮 {t('controls.title')}</div>
                 <div className="settings-grid" style={{ maxHeight: '60vh', overflowY: 'auto' }}>
                     {Object.entries(KEYBIND_LABELS).map(([action, label]) => (
                         <div key={action} className="setting-item" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <label>{label}</label>
+                            <label>{t(label)}</label>
                             <button
                                 className={`mc-btn${listening === action ? ' active' : ''}`}
                                 style={{ minWidth: 100, textAlign: 'center' }}
                                 onClick={() => setListening(listening === action ? null : action)}
                             >
-                                {listening === action ? '> ... <' : displayKey(settings.keybinds[action] || '?')}
+                                {listening === action ? t('controls.listen') : displayKey(settings.keybinds[action] || '?')}
                             </button>
                         </div>
                     ))}
                 </div>
                 <div className="menu-buttons" style={{ marginTop: 16, gap: 8, display: 'flex', flexDirection: 'column' }}>
-                    <button className="mc-btn" onClick={resetDefaults}>🔄 Przywróć domyślne</button>
-                    <button className="mc-btn" onClick={() => setScreen('settings')}>← Wstecz</button>
+                    <button className="mc-btn" onClick={resetDefaults}>🔄 {t('controls.reset')}</button>
+                    <button className="mc-btn" onClick={() => setScreen('settings')}>← {t('menu.back')}</button>
                 </div>
             </div>
         </div>

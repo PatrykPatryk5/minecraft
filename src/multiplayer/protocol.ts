@@ -5,6 +5,8 @@
  * Standard 1.0 — Robust Checksumming & Binary Optimization.
  */
 
+import type { MultiplayerModInfo } from '../mods/types';
+
 // ─── Constants ───────────────────────────────────────────
 
 export const PROTOCOL_VERSION = 13; // Standard 1.3 - Entity removal sync
@@ -49,7 +51,7 @@ function calculateCRC32(data: Uint8Array): number {
 // ─── Packet Types ────────────────────────────────────────
 
 export type ClientPacket = (
-    | { type: 'join'; payload: { name: string; password?: string; version?: number; token?: string; uuid?: string; dimension?: string; pos?: [number, number, number]; rot?: [number, number]; isUnderwater?: boolean } }
+    | { type: 'join'; payload: { name: string; password?: string; version?: number; token?: string; uuid?: string; dimension?: string; pos?: [number, number, number]; rot?: [number, number]; isUnderwater?: boolean; mods?: MultiplayerModInfo[] } }
     | { type: 'move'; payload: { pos: [number, number, number]; rot: [number, number]; dimension?: string; isUnderwater?: boolean; health?: number } }
     | { type: 'block_place'; payload: { x: number; y: number; z: number; blockType: number } }
     | { type: 'block_break'; payload: { x: number; y: number; z: number } }
@@ -70,7 +72,7 @@ export type ClientPacket = (
 ) & { seq?: number; checksum?: number; ts?: number }; // ts is added automatically by sending methods
 
 export type ServerPacket = (
-    | { type: 'welcome'; payload: { playerId: string; nid?: number; worldSeed?: number; dimension?: string; players: PlayerInfo[]; time?: number; weather?: string; weatherIntensity?: number } }
+    | { type: 'welcome'; payload: { playerId: string; nid?: number; worldSeed?: number; dimension?: string; players: PlayerInfo[]; time?: number; weather?: string; weatherIntensity?: number; mods?: MultiplayerModInfo[] } }
     | { type: 'player_join'; payload: PlayerInfo }
     | { type: 'player_leave'; payload: { id: string } }
     | {
@@ -146,7 +148,6 @@ export function encodeMoveBinary(pos: [number, number, number], rot: [number, nu
     view.setUint8(22, flags);
     return buffer;
 }
-
 export function encodePlayerMoveBinary(nid: number, pos: [number, number, number], rot: [number, number], health: number, latency?: number, dimension: string = 'overworld', isUnderwater: boolean = false): ArrayBuffer {
     const buffer = new ArrayBuffer(26);
     const view = new DataView(buffer);
@@ -266,6 +267,3 @@ export function encodePacket(packet: ClientPacket | ServerPacket): string | Arra
 
     return buffer;
 }
-
-// ─── Constants ───────────────────────────────────────────
-

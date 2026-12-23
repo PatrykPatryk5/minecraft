@@ -1,52 +1,45 @@
-/**
- * Mobile Controls Overlay
- * 
- * Provides on-screen joystick and buttons for touch devices.
- * Uses setVirtualKey in gameStore to simulate keyboard input.
- */
-
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import useGameStore from '../store/gameStore';
+import { useTranslation } from '../i18n/localization';
+
+const VIRTUAL_INPUTS = [
+    'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ControlLeft',
+    'MouseButton0', 'MouseButton2',
+];
 
 const MobileControls: React.FC = () => {
     const isMobile = useGameStore((s) => s.isMobile);
     const setVirtualKey = useGameStore((s) => s.setVirtualKey);
     const setHotbarSlot = useGameStore((s) => s.setHotbarSlot);
+    const setPaused = useGameStore((s) => s.setPaused);
     const hotbarSlot = useGameStore((s) => s.hotbarSlot);
+    const activeOverlay = useGameStore((s) => s.activeOverlay);
+    const showTouchControlsOnDesktop = useGameStore((s) => s.settings.showTouchControlsOnDesktop);
+    const t = useTranslation();
 
-    // Joystick state
     const joystickRef = useRef<HTMLDivElement>(null);
-    const [activeMove, setActiveMove] = React.useState<{ x: number, y: number } | null>(null);
+    const joystickPointer = useRef<number | null>(null);
+    const lookPointer = useRef<number | null>(null);
+    const lastLookPosition = useRef({ x: 0, y: 0 });
+    const [activeMove, setActiveMove] = useState<{ x: number; y: number } | null>(null);
 
-    const handleJoystick = useCallback((e: React.TouchEvent) => {
-        if (!joystickRef.current) return;
-        const rect = joystickRef.current.getBoundingClientRect();
-        const centerX = rect.left + rect.width / 2;
-        const centerY = rect.top + rect.height / 2;
-        const touch = e.touches[0];
-
-        const dx = touch.clientX - centerX;
-        const dy = touch.clientY - centerY;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        const maxDist = rect.width / 2;
-
-        // Normalize
-        const nx = dx / maxDist;
-        const ny = dy / maxDist;
-
-        // Apply virtual keys
-        setVirtualKey('KeyW', ny < -0.3);
-        setVirtualKey('KeyS', ny > 0.3);
-        setVirtualKey('KeyA', nx < -0.3);
-        setVirtualKey('KeyD', nx > 0.3);
-
-        setActiveMove({
-            x: Math.max(-1, Math.min(1, nx)) * (maxDist * 0.6),
-            y: Math.max(-1, Math.min(1, ny)) * (maxDist * 0.6)
-        });
+    const updateJoystick = useCallback((clientX: number, clientY: number) => {
+        const element = joystickRef.current;
+        if (!element) return;
+        const rect = element.getBoundingClientRect();
+        const maxDist = rect.width * 0.42;
+        const nx = Math.max(-1, Math.min(1, (clientX - (rect.left + rect.width / 2)) / maxDist));
+        const ny = Math.max(-1, Math.min(1, (clientY - (rect.top + rect.height / 2)) / maxDist));
+        setVirtualKey('KeyW', ny < -0.24);
+        setVirtualKey('KeyS', ny > 0.24);
+        setVirtualKey('KeyA', nx < -0.24);
+        setVirtualKey('KeyD', nx > 0.24);
+        setActiveMove({ x: nx * maxDist * 0.6, y: ny * maxDist * 0.6 });
     }, [setVirtualKey]);
 
     const stopJoystick = useCallback(() => {
+        if (joystickPointer.current === null) return;
+        joystickPointer.current = null;
         setVirtualKey('KeyW', false);
         setVirtualKey('KeyS', false);
         setVirtualKey('KeyA', false);
@@ -54,78 +47,130 @@ const MobileControls: React.FC = () => {
         setActiveMove(null);
     }, [setVirtualKey]);
 
-    if (!isMobile) return null;
+    const holdButton = (key: string) => ({
+        onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setVirtualKey(key, true);
+        },
+        onPointerUp: () => setVirtualKey(key, false),
+        onPointerCancel: () => setVirtualKey(key, false),
+        onLostPointerCapture: () => setVirtualKey(key, false),
+    });
+
+    const onLookStart = (event: React.PointerEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        lookPointer.current = event.pointerId;
+        lastLookPosition.current = { x: event.clientX, y: event.clientY };
+    };
+
+    const onLookMove = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (lookPointer.current !== event.pointerId) return;
+        event.preventDefault();
+        const deltaX = event.clientX - lastLookPosition.current.x;
+        const deltaY = event.clientY - lastLookPosition.current.y;
+        lastLookPosition.current = { x: event.clientX, y: event.clientY };
+        window.dispatchEvent(new CustomEvent('touch-look', { detail: { x: deltaX, y: deltaY } }));
+    };
+
+    const stopLook = (event: React.PointerEvent<HTMLDivElement>) => {
+        if (lookPointer.current === event.pointerId) lookPointer.current = null;
+    };
+
+    useEffect(() => () => {
+        for (const key of VIRTUAL_INPUTS) setVirtualKey(key, false);
+    }, [setVirtualKey]);
+
+    useEffect(() => {
+        if (activeOverlay === 'none') return;
+        joystickPointer.current = null;
+        lookPointer.current = null;
+        setActiveMove(null);
+        for (const key of VIRTUAL_INPUTS) setVirtualKey(key, false);
+    }, [activeOverlay, setVirtualKey]);
+
+    if ((!isMobile && !showTouchControlsOnDesktop) || activeOverlay !== 'none') return null;
 
     return (
         <div className="mobile-controls-overlay">
-            {/* Joystick Area */}
+            <div
+                className="mobile-look-area"
+                aria-label={t('mobile.look')}
+                onPointerDown={onLookStart}
+                onPointerMove={onLookMove}
+                onPointerUp={stopLook}
+                onPointerCancel={stopLook}
+                onLostPointerCapture={stopLook}
+            />
             <div
                 ref={joystickRef}
                 className="mobile-joystick-base"
-                onTouchMove={handleJoystick}
-                onTouchEnd={stopJoystick}
+                aria-label={t('mobile.move')}
+                onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                    joystickPointer.current = event.pointerId;
+                    updateJoystick(event.clientX, event.clientY);
+                }}
+                onPointerMove={(event) => {
+                    if (joystickPointer.current === event.pointerId) {
+                        event.preventDefault();
+                        updateJoystick(event.clientX, event.clientY);
+                    }
+                }}
+                onPointerUp={stopJoystick}
+                onPointerCancel={stopJoystick}
+                onLostPointerCapture={stopJoystick}
             >
                 <div
                     className="mobile-joystick-knob"
                     style={{
                         transform: activeMove
                             ? `translate(${activeMove.x}px, ${activeMove.y}px)`
-                            : 'translate(0, 0)'
+                            : 'translate(0, 0)',
                     }}
                 />
             </div>
 
-            {/* Action Buttons (Right Side) */}
             <div className="mobile-actions-right">
-                <div
-                    className="mobile-btn jump-btn"
-                    onTouchStart={() => setVirtualKey('Space', true)}
-                    onTouchEnd={() => setVirtualKey('Space', false)}
-                >
-                    <span>Jump</span>
-                </div>
-
                 <div className="mobile-actions-secondary">
-                    <div
-                        className="mobile-btn crouch-btn"
-                        onTouchStart={() => setVirtualKey('ShiftLeft', true)}
-                        onTouchEnd={() => setVirtualKey('ShiftLeft', false)}
-                    >
-                        <span>Crouch</span>
+                    <div className="mobile-btn crouch-btn" aria-label={t('mobile.sneak')} {...holdButton('ControlLeft')}>
+                        {t('mobile.sneak')}
                     </div>
-                    <div
-                        className="mobile-btn sprint-btn"
-                        onTouchStart={() => setVirtualKey('ControlLeft', true)}
-                        onTouchEnd={() => setVirtualKey('ControlLeft', false)}
-                    >
-                        <span>Sprint</span>
+                    <div className="mobile-btn sprint-btn" aria-label={t('mobile.sprint')} {...holdButton('ShiftLeft')}>
+                        {t('mobile.sprint')}
                     </div>
+                </div>
+                <div className="mobile-btn jump-btn" aria-label={t('mobile.jump')} {...holdButton('Space')}>
+                    {t('mobile.jump')}
                 </div>
             </div>
 
-            {/* Interaction Buttons (Middle/Bottom) */}
             <div className="mobile-interaction-btns">
-                <div
-                    className="mobile-btn break-btn"
-                    onTouchStart={() => setVirtualKey('MouseButton0', true)} // We'll need to handle mouse buttons as virtual keys too
-                    onTouchEnd={() => setVirtualKey('MouseButton0', false)}
-                >
-                    <span>Break</span>
+                <div className="mobile-btn break-btn" aria-label={t('mobile.break')} {...holdButton('MouseButton0')}>
+                    {t('mobile.break')}
                 </div>
-                <div
-                    className="mobile-btn place-btn"
-                    onTouchStart={() => setVirtualKey('MouseButton2', true)}
-                    onTouchEnd={() => setVirtualKey('MouseButton2', false)}
-                >
-                    <span>Place</span>
+                <div className="mobile-btn place-btn" aria-label={t('mobile.place')} {...holdButton('MouseButton2')}>
+                    {t('mobile.place')}
                 </div>
             </div>
 
-            {/* Hotbar Quick Switch (optional enhancement) */}
             <div className="mobile-hotbar-nav">
-                <button onClick={() => setHotbarSlot((hotbarSlot + 8) % 9)}>&lt;</button>
-                <button onClick={() => setHotbarSlot((hotbarSlot + 1) % 9)}>&gt;</button>
+                <button aria-label={t('mobile.previous')} onClick={() => setHotbarSlot((hotbarSlot + 8) % 9)}>&lt;</button>
+                <button aria-label={t('mobile.next')} onClick={() => setHotbarSlot((hotbarSlot + 1) % 9)}>&gt;</button>
             </div>
+            <button
+                className="mobile-pause-btn"
+                aria-label={t('mobile.pause')}
+                onClick={() => {
+                    setVirtualKey('MouseButton0', false);
+                    setVirtualKey('MouseButton2', false);
+                    setPaused(true);
+                }}
+            >
+                II
+            </button>
         </div>
     );
 };

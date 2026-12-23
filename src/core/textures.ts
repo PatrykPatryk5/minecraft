@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import seedrandom from 'seedrandom';
 import { BLOCK_DATA, BlockType } from './blockTypes';
+import { MAX_MOD_TEXTURE_PIXELS, type ModTextureAsset } from '../mods/types';
 
 const TEX_SIZE = 16;
 const cache = new Map<string, THREE.CanvasTexture>();
@@ -1451,6 +1452,19 @@ function drawBlockTexture(ctx: CanvasRenderingContext2D, blockId: number, face: 
     const rng = sRng(seed);
 
     switch (blockId) {
+        case BlockType.EGG:
+            ctx.clearRect(0, 0, 16, 16);
+            ctx.fillStyle = '#d4c5a6';
+            ctx.beginPath();
+            ctx.ellipse(8, 8, 4.5, 6, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#fffdf5';
+            ctx.beginPath();
+            ctx.ellipse(7, 7, 3.2, 4.7, 0, 0, Math.PI * 2);
+            ctx.fill();
+            px(ctx, 6, 5, 255, 255, 255);
+            px(ctx, 9, 10, 222, 214, 193);
+            return;
         case BlockType.BED: drawBed(ctx, face, seed, false); return;
         case BlockType.BED_HEAD: drawBed(ctx, face, seed, true); return;
         case BlockType.DOOR_OAK: drawDoor(ctx, face, seed); return;
@@ -2620,6 +2634,7 @@ const SLOT_SIZE = 64;
 // canvas. With 319 registered IDs this is 44x44 slots (2816² pixels).
 const SLOTS_PER_ROW = Math.ceil(Math.sqrt(Object.keys(BLOCK_DATA).length * 6));
 const ATLAS_SIZE = SLOTS_PER_ROW * SLOT_SIZE;
+const TEXTURE_FACES = ['top', 'bottom', 'front', 'back', 'left', 'right'] as const;
 
 interface AtlasUV {
     u: number;
@@ -2630,6 +2645,8 @@ interface AtlasUV {
 
 let atlasTexture: THREE.CanvasTexture | null = null;
 const atlasUVs = new Map<string, AtlasUV>();
+const atlasSlots = new Map<string, { x: number; y: number }>();
+const originalModdedSlots = new Map<string, ImageData>();
 
 export function getAtlasTexture(): THREE.CanvasTexture {
     if (atlasTexture) return atlasTexture;
@@ -2662,6 +2679,7 @@ export function getAtlasTexture(): THREE.CanvasTexture {
 
         const pxX = col * SLOT_SIZE;
         const pxY = row * SLOT_SIZE;
+        atlasSlots.set(key, { x: pxX, y: pxY });
 
         ctx.save();
         ctx.translate(pxX, pxY);
@@ -2759,4 +2777,71 @@ export function getAllAtlasUVs(): Record<string, AtlasUV> {
     const result: Record<string, AtlasUV> = {};
     atlasUVs.forEach((val, key) => { result[key] = val; });
     return result;
+}
+
+export async function applyModTextureOverrides(overrides: ModTextureAsset[]): Promise<void> {
+    const texture = getAtlasTexture();
+    const canvas = texture.image as HTMLCanvasElement;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Nie można uzyskać kontekstu atlasu tekstur.');
+
+    for (const [key, imageData] of originalModdedSlots) {
+        const slot = atlasSlots.get(key);
+        if (slot) context.putImageData(imageData, slot.x, slot.y);
+    }
+    originalModdedSlots.clear();
+    texture.needsUpdate = true;
+
+    const orderedOverrides = [...overrides].sort((a, b) =>
+        a.modId.localeCompare(b.modId) ||
+        Number(a.face !== 'all') - Number(b.face !== 'all') ||
+        a.blockId - b.blockId ||
+        a.file.localeCompare(b.file));
+    const ready: { override: ModTextureAsset; bitmap: ImageBitmap }[] = [];
+    const bitmaps = new Set<ImageBitmap>();
+    const decodedFiles = new Map<string, ImageBitmap>();
+    let totalPixels = 0;
+    try {
+        for (const override of orderedOverrides) {
+            const fileKey = `${override.modId}:${override.file}`;
+            let bitmap = decodedFiles.get(fileKey);
+            if (!bitmap) {
+                const extension = override.file.slice(override.file.lastIndexOf('.') + 1).toLowerCase();
+                const mime = extension === 'png' ? 'image/png' : extension === 'webp' ? 'image/webp' : 'image/jpeg';
+                bitmap = await createImageBitmap(new Blob([override.bytes.slice().buffer], { type: mime }));
+                totalPixels += bitmap.width * bitmap.height;
+                if (bitmap.width !== bitmap.height || bitmap.width > 1024 ||
+                    totalPixels > MAX_MOD_TEXTURE_PIXELS) {
+                    bitmap.close();
+                    throw new Error('Zainstalowane tekstury mają nieprawidłowe wymiary lub przekraczają limit pamięci.');
+                }
+                decodedFiles.set(fileKey, bitmap);
+                bitmaps.add(bitmap);
+            }
+            ready.push({ override, bitmap });
+        }
+    } catch (error) {
+        for (const bitmap of bitmaps) bitmap.close();
+        throw error;
+    }
+
+    const targets = new Map<string, ImageBitmap>();
+    for (const { override, bitmap } of ready) {
+        const faces = override.face === 'all' ? TEXTURE_FACES : [override.face];
+        for (const face of faces) targets.set(`${override.blockId}_${face}`, bitmap);
+    }
+
+    try {
+        for (const [key, bitmap] of targets) {
+            const slot = atlasSlots.get(key);
+            if (!slot) throw new Error(`Nie znaleziono miejsca atlasu dla tekstury "${key}".`);
+            originalModdedSlots.set(key, context.getImageData(slot.x, slot.y, SLOT_SIZE, SLOT_SIZE));
+            context.clearRect(slot.x, slot.y, SLOT_SIZE, SLOT_SIZE);
+            context.imageSmoothingEnabled = false;
+            context.drawImage(bitmap, slot.x, slot.y, SLOT_SIZE, SLOT_SIZE);
+        }
+        texture.needsUpdate = true;
+    } finally {
+        for (const bitmap of bitmaps) bitmap.close();
+    }
 }

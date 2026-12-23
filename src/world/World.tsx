@@ -19,6 +19,8 @@ import { generateEndChunk, generateNetherChunk } from '../core/dimensionGen';
 import { EnderDragon } from '../entities/EnderDragon';
 import { WorkerPool, getWorkerPool } from '../core/workerPool';
 import TerrainWorker from '../core/generation.worker?worker';
+import { applyModTextureOverrides, getAtlasTexture, getAllAtlasUVs } from '../core/textures';
+import { getModTextureAssets, getWorldgenMods } from '../mods/registry';
 import Chunk from './Chunk';
 import { globalTerrainUniforms } from '../core/constants';
 import { checkChunkBorders } from '../core/waterSystem';
@@ -32,10 +34,11 @@ const RECALCULATE_COOLDOWN = 300;
 const WORLD_TICK_INTERVAL_MS = 50;
 const FURNACE_TICK_INTERVAL_MS = 50;
 
-// LOD thresholds (in chunk distance²)
-// LOD thresholds (in chunk distance²) - increased for better far-distance accuracy
+// LOD thresholds in chunk distance². Past 12 chunks, use half-resolution terrain;
+// fog hides most of the transition while the extra distance stays inexpensive.
 const LOD_FULL = 8 * 8;
-const LOD_MEDIUM = 12 * 12;
+const LOD_MEDIUM = 10 * 10;
+const LOD_COARSE = 12 * 12;
 
 interface ChunkEntry {
     cx: number;
@@ -43,7 +46,7 @@ interface ChunkEntry {
     key: string;
     dist: number; // Camera-weighted priority used only for streaming order.
     distanceSq: number; // True horizontal distance, used for physics and LOD.
-    lod: 0 | 1 | 2;
+    lod: 0 | 1 | 2 | 3;
 }
 
 
@@ -85,6 +88,8 @@ const World: React.FC = () => {
 
         const run = () => {
             worldTickQueuedRef.current = false;
+            const state = useGameStore.getState();
+            if (state.isPaused && !state.isMultiplayer) return;
             tickWorld();
         };
 
@@ -103,21 +108,52 @@ const World: React.FC = () => {
         const poolSize = Math.max(1, Math.min(4, logicalCores - 2));
         const pool = new WorkerPool(
             TerrainWorker,
-            poolSize, poolSize
+            poolSize,
+            poolSize,
+            (error) => useGameStore.getState().setServerWarning({
+                message: `Generowanie świata zostało zatrzymane przez błąd moda WASM: ${error.message}. Wyłącz wadliwy mod i uruchom świat ponownie.`,
+                severity: 'critical',
+            }),
         );
 
-        const ok = pool.init(worldSeed);
-        // WorkerPool.init now sets globalPool automatically
+        getAtlasTexture();
+        const worldgenMods = getWorldgenMods();
+        void (async () => {
+            try {
+                await applyModTextureOverrides(getModTextureAssets());
+            } catch (error) {
+                console.error('[World] Failed to apply mod textures:', error);
+                useGameStore.getState().setServerWarning({
+                    message: `Nie udało się załadować tekstur moda: ${error instanceof Error ? error.message : String(error)}. Użyto tekstur generowanych kodem.`,
+                    severity: 'high',
+                });
+            }
 
-        if (ok) {
-            import('../core/textures').then(({ getAtlasTexture, getAllAtlasUVs }) => {
-                getAtlasTexture(); // Ensure init
-                const uvs = getAllAtlasUVs();
-                pool.initUVs(uvs);
+            const ok = await pool.init(
+                worldSeed,
+                getAllAtlasUVs(),
+                worldgenMods.flatMap((mod) => mod.biomes),
+                worldgenMods.flatMap((mod) =>
+                    mod.wasmBytes && mod.wasmApiVersion
+                        ? [{ id: mod.id, bytes: mod.wasmBytes, apiVersion: mod.wasmApiVersion }]
+                        : []),
+            );
+            if (!ok) {
+                console.warn('[World] WorkerPool failed, using sync fallback');
+                if (worldgenMods.some((mod) => mod.wasmBytes)) {
+                    useGameStore.getState().setServerWarning({
+                        message: 'Nie udało się uruchomić workerów wymaganych przez mody WASM. Wyłącz mody WASM i uruchom świat ponownie.',
+                        severity: 'critical',
+                    });
+                }
+            }
+        })().catch((error: unknown) => {
+            console.error('[World] Initialization failed:', error);
+            useGameStore.getState().setServerWarning({
+                message: `Nie udało się zainicjalizować świata: ${error instanceof Error ? error.message : String(error)}.`,
+                severity: 'critical',
             });
-        } else {
-            console.warn('[World] WorkerPool failed, using sync fallback');
-        }
+        });
 
         return () => {
             pool.terminate();
@@ -140,15 +176,23 @@ const World: React.FC = () => {
 
     // Lazy load saved keys from IDB once per dimension
     useEffect(() => {
+        let active = true;
         if (!savedKeysCacheRef.current) {
             import('../core/storage').then(({ getSavedChunkKeys }) => {
-                getSavedChunkKeys().then((keys) => {
-                    savedKeysCacheRef.current = keys;
-                    // Trigger a recalculation now that we know what chunks exist
-                    recalculate();
-                });
+                return getSavedChunkKeys();
+            }).then((keys) => {
+                if (!active) return;
+                savedKeysCacheRef.current = keys;
+                // Trigger a recalculation now that we know what chunks exist
+                recalculate();
+            }).catch((error) => {
+                if (!active) return;
+                console.error('Failed to read saved chunk keys; generating chunks as needed:', error);
+                savedKeysCacheRef.current = new Set();
+                recalculate();
             });
         }
+        return () => { active = false; };
     }, [dimension]);
 
     // ── Handle worker results — NO setState ─────────────
@@ -231,7 +275,7 @@ const World: React.FC = () => {
 
     const generateFreshChunk = useCallback((cx: number, cz: number, dim: string, key: string) => {
         const pool = getWorkerPool();
-        if (pool?.isReady()) {
+        if (pool) {
             pool.submit(cx, cz, dim, (result) => {
                 if (result?.cancelled) {
                     if (dim === useGameStore.getState().dimension) pendingKeysRef.current.delete(key);
@@ -256,6 +300,14 @@ const World: React.FC = () => {
                 onChunkReady(result);
             });
         } else {
+            if (getWorldgenMods().some((mod) => mod.wasmBytes)) {
+                pendingKeysRef.current.delete(key);
+                useGameStore.getState().setServerWarning({
+                    message: 'Nie można bezpiecznie wygenerować tego świata bez workerów, ponieważ aktywny jest mod WASM.',
+                    severity: 'critical',
+                });
+                return;
+            }
             // Sync fallback
             let data;
             if (dim === 'end') data = generateEndChunk(cx, cz);
@@ -303,7 +355,10 @@ const World: React.FC = () => {
                 const cx = pcx + dx;
                 const cz = pcz + dz;
                 const key = chunkKey(cx, cz);
-                const lod: 0 | 1 | 2 = distSq <= LOD_FULL ? 0 : distSq <= LOD_MEDIUM ? 1 : 2;
+                const lod: ChunkEntry['lod'] = distSq <= LOD_FULL ? 0
+                    : distSq <= LOD_MEDIUM ? 1
+                    : distSq <= LOD_COARSE ? 2
+                    : 3;
 
                 const entry: ChunkEntry = { cx, cz, key, dist: priorityDist, distanceSq: distSq, lod };
                 active.push(entry);
@@ -330,6 +385,7 @@ const World: React.FC = () => {
 
         // Unload distant chunks
         const unloadDist = rd + UNLOAD_BUFFER;
+        const activeDimension = useGameStore.getState().dimension;
         const toRemove: string[] = [];
         for (const loadedKey of loadedKeysRef.current) {
             const parts = loadedKey.split(',');
@@ -348,7 +404,7 @@ const World: React.FC = () => {
                 for (const key of toRemove) {
                     const chunkData = s.chunks[key];
                     if (chunkData) {
-                        saveChunk(`${dimension}:${key}`, chunkData);
+                        saveChunk(`${activeDimension}:${key}`, chunkData);
                     }
                 }
                 s.unloadChunkData(toRemove);
@@ -375,21 +431,25 @@ const World: React.FC = () => {
         globalTerrainUniforms.uTime.value = clock.elapsedTime;
 
         const frameNow = performance.now();
+        const simulationState = useGameStore.getState();
+        const isSinglePlayerPaused = simulationState.isPaused && !simulationState.isMultiplayer;
 
         // Keep world random ticks at a fixed cadence (avoid scheduling every frame).
-        if (frameNow - lastWorldTickRef.current >= WORLD_TICK_INTERVAL_MS) {
+        if (isSinglePlayerPaused) {
+            lastWorldTickRef.current = frameNow;
+            lastFurnaceTickRef.current = frameNow;
+        } else if (frameNow - lastWorldTickRef.current >= WORLD_TICK_INTERVAL_MS) {
             lastWorldTickRef.current = frameNow;
             scheduleWorldTick();
         }
 
         // Furnace logic should follow game ticks, not render FPS.
         const furnaceDelta = frameNow - lastFurnaceTickRef.current;
-        if (furnaceDelta >= FURNACE_TICK_INTERVAL_MS) {
+        if (!isSinglePlayerPaused && furnaceDelta >= FURNACE_TICK_INTERVAL_MS) {
             const steps = Math.min(4, Math.floor(furnaceDelta / FURNACE_TICK_INTERVAL_MS));
             lastFurnaceTickRef.current += steps * FURNACE_TICK_INTERVAL_MS;
-            const state = useGameStore.getState();
             for (let i = 0; i < steps; i++) {
-                state.tickFurnace();
+                simulationState.tickFurnace();
             }
         }
 
@@ -480,7 +540,14 @@ const World: React.FC = () => {
     return (
         <>
             {visibleChunks.map((c: ChunkEntry) => (
-                <Chunk key={c.key} cx={c.cx} cz={c.cz} lod={c.lod} hasPhysics={c.distanceSq <= 2} />
+                <Chunk
+                    key={c.key}
+                    cx={c.cx}
+                    cz={c.cz}
+                    lod={c.lod}
+                    hasPhysics={c.distanceSq <= 2}
+                    castsShadow={c.distanceSq <= 16}
+                />
             ))}
             {dimension === 'end' && !useGameStore.getState().dragonDefeated && <EnderDragon />}
             <fog attach="fog" args={[

@@ -11,12 +11,28 @@ import StorageWorker from './storage.worker?worker';
 // Instantiate the worker once
 const worker = new StorageWorker();
 let nextId = 0;
-const callbacks = new Map<number, { resolve: (val: any) => void, reject: (err: any) => void }>();
+const REQUEST_TIMEOUT_MS = 30_000;
+let workerFailure: Error | null = null;
+const callbacks = new Map<number, {
+    resolve: (val: any) => void;
+    reject: (err: any) => void;
+    timeout: ReturnType<typeof setTimeout>;
+}>();
+
+function failPendingRequests(error: Error): void {
+    workerFailure = error;
+    for (const [id, callback] of callbacks) {
+        clearTimeout(callback.timeout);
+        callback.reject(error);
+        callbacks.delete(id);
+    }
+}
 
 worker.onmessage = (e: MessageEvent) => {
     const { id, type, payload, error } = e.data;
     const cb = callbacks.get(id);
     if (!cb) return;
+    clearTimeout(cb.timeout);
 
     if (error) {
         cb.reject(new Error(error));
@@ -26,11 +42,41 @@ worker.onmessage = (e: MessageEvent) => {
     callbacks.delete(id);
 };
 
+worker.onerror = (event: ErrorEvent) => {
+    failPendingRequests(event.error instanceof Error
+        ? event.error
+        : new Error(event.message || 'Storage worker failed.'));
+};
+
+worker.onmessageerror = () => {
+    failPendingRequests(new Error('Storage worker returned an unreadable response.'));
+};
+
 function sendRequest<T>(type: string, payload?: any): Promise<T> {
     const id = ++nextId;
     return new Promise((resolve, reject) => {
-        callbacks.set(id, { resolve, reject });
-        worker.postMessage({ id, type, payload });
+        if (workerFailure) {
+            reject(workerFailure);
+            return;
+        }
+
+        const timeout = setTimeout(() => {
+            callbacks.delete(id);
+            reject(new Error(`Storage worker request timed out: ${type}`));
+        }, REQUEST_TIMEOUT_MS);
+        callbacks.set(id, {
+            resolve: (value) => resolve(value as T),
+            reject,
+            timeout
+        });
+
+        try {
+            worker.postMessage({ id, type, payload });
+        } catch (error) {
+            clearTimeout(timeout);
+            callbacks.delete(id);
+            reject(error);
+        }
     });
 }
 
@@ -92,6 +138,8 @@ export interface PlayerSaveState {
     armor?: SavedArmor;
     chests?: Record<string, SavedChest>;
     health: number;
+    hunger?: number;
+    saturation?: number;
     dayTime: number;
     dimension: Dimension;
     seed: number;
@@ -168,22 +216,47 @@ export async function exportWorldToFile(): Promise<void> {
  */
 export async function importWorldFromFile(jsonString: string): Promise<boolean> {
     try {
-        const saveFile = JSON.parse(jsonString) as FullSaveFile;
+        const saveFile: unknown = JSON.parse(jsonString);
+        const candidate = saveFile as { version?: unknown; player?: unknown; chunks?: unknown } | null;
+        const player = candidate?.player as Record<string, unknown> | null;
 
-        if (!saveFile.version || !saveFile.player || !saveFile.chunks) {
+        if (
+            !candidate ||
+            typeof candidate.version !== 'number' ||
+            !Number.isInteger(candidate.version) ||
+            candidate.version < 1 ||
+            candidate.version > 4 ||
+            !candidate.player ||
+            typeof candidate.player !== 'object' ||
+            !player ||
+            !Array.isArray(player.pos) ||
+            player.pos.length !== 3 ||
+            !player.pos.every((value) => typeof value === 'number' && Number.isFinite(value)) ||
+            !Array.isArray(player.rot) ||
+            player.rot.length !== 2 ||
+            !player.rot.every((value) => typeof value === 'number' && Number.isFinite(value)) ||
+            !Array.isArray(player.inventory) ||
+            typeof player.health !== 'number' ||
+            !Number.isFinite(player.health) ||
+            (player.hunger !== undefined && (typeof player.hunger !== 'number' || !Number.isFinite(player.hunger))) ||
+            (player.saturation !== undefined && (typeof player.saturation !== 'number' || !Number.isFinite(player.saturation))) ||
+            typeof player.dayTime !== 'number' ||
+            !Number.isFinite(player.dayTime) ||
+            typeof player.seed !== 'number' ||
+            !Number.isFinite(player.seed) ||
+            !['overworld', 'nether', 'end'].includes(player.dimension as string) ||
+            !candidate.chunks ||
+            typeof candidate.chunks !== 'object' ||
+            Array.isArray(candidate.chunks)
+        ) {
             console.error("Invalid save file format.");
             return false;
         }
 
-        // 1. Clear current world
-        await clearAllChunks();
-        clearPlayerState();
+        const validatedSave = saveFile as FullSaveFile;
+        await importChunksData(validatedSave.chunks);
 
-        // 2. Import Chunks to IndexedDB
-        await importChunksData(saveFile.chunks);
-
-        // 3. Import Player State to LocalStorage
-        savePlayerState(saveFile.player);
+        savePlayerState(validatedSave.player);
 
         return true;
     } catch (e) {

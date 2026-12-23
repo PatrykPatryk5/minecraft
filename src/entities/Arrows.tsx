@@ -44,7 +44,7 @@ const Arrow: React.FC<{ id: string; initialPos: [number, number, number]; initia
                 if (hitCheckTimer.current >= MOB_HIT_CHECK_INTERVAL) {
                     hitCheckTimer.current %= MOB_HIT_CHECK_INTERVAL;
                     const dir = direction.current.set(vel.x, vel.y, vel.z).normalize();
-                    const hit = attackMob(pos.x, pos.y, pos.z, [dir.x, dir.y, dir.z], 6);
+                    const hit = attackMob(pos.x, pos.y, pos.z, [dir.x, dir.y, dir.z], 6, 0.8);
                     if (hit) {
                         useGameStore.getState().removeArrow(id);
                         return;

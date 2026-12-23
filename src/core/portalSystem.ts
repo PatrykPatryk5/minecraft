@@ -1,5 +1,5 @@
 import useGameStore from '../store/gameStore';
-import { BlockType } from './blockTypes';
+import { BlockType, BLOCK_DATA } from './blockTypes';
 import { playSound } from '../audio/sounds';
 
 export function attemptNetherPortalIgnite(x: number, y: number, z: number): boolean {
@@ -64,10 +64,18 @@ export function getSafeHeight(x: number, z: number, searchRange: [number, number
     const bx = Math.floor(x);
     const bz = Math.floor(z);
 
-    // Scan for solid ground (top down or bottom up depending on range)
+    // Choose solid ground with two clear blocks above to avoid suffocation.
     for (let y = searchRange[1]; y >= searchRange[0]; y--) {
         const type = s.getBlock(bx, y, bz);
-        if (type !== BlockType.AIR && type !== BlockType.LAVA && type !== BlockType.WATER) {
+        const safeGround = BLOCK_DATA[type]?.solid &&
+            type !== BlockType.LAVA &&
+            type !== BlockType.WATER &&
+            type !== BlockType.FIRE &&
+            type !== BlockType.MAGMA_BLOCK &&
+            type !== BlockType.CAMPFIRE;
+        if (safeGround &&
+            s.getBlock(bx, y + 1, bz) === BlockType.AIR &&
+            s.getBlock(bx, y + 2, bz) === BlockType.AIR) {
             return y;
         }
     }

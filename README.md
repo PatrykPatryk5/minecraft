@@ -15,6 +15,7 @@
 - [Uruchamianie](#-uruchamianie)
 - [Sterowanie](#-sterowanie)
 - [Stack technologiczny](#-stack-technologiczny)
+- [Tworzenie modów](#-tworzenie-modów)
 - [Licencja](#-licencja)
 
 ---
@@ -101,7 +102,9 @@
 - **Chat**: System wiadomości z kodami kolorów Minecraft (§a, §e)
 - **Ekran multiplayer**: Dołączanie po kodzie, lista graczy
 - **Ekran credits**: Po pokonaniu Ender Dragona
-- **Sterowanie mobilne**: MobileControls z wirtualnym D-padem
+- **Sterowanie mobilne**: wirtualny joystick, obrót kamery gestem, akcje dotykowe i wybór hotbara
+- **Eksperymentalne kontrolery**: analogi, D-pad, przyciski akcji i Start na kontrolerach Gamepad API
+- **Języki**: polski i angielski; aktywne mody mogą dostarczać dodatkowe katalogi językowe
 - **Error Boundary**: Ochrona przed crashami z opcją "Zapisz i wróć do menu"
 
 ### Środowisko
@@ -156,6 +159,10 @@
 - **WebRTC P2P**: Bezpośrednie połączenie między graczami (niski ping)
 - **Relay server**: Fastify + WebSocket jako backup gdy NAT blokuje P2P
 - **Binary protocol** (`protocol.ts`): Optymalizowany protokół binarny dla pakietów
+
+## 🧩 Tworzenie modów
+
+Projekt obsługuje manifesty JSON, niestandardowe biomy i opcjonalne moduły WASM. Format, przykładowy manifest, ABI WASM i zasady multiplayera opisano w [dokumentacji modów](./docs/modding.md).
 
 ### Stan gry (Zustand)
 - **Centralny store** (`gameStore.ts`): Jeden Zustand store ze wszystkimi stanami gry
@@ -294,6 +301,12 @@ npm start
 | `Escape` | Menu pauzy |
 | `Tab` | Lista graczy (multiplayer) |
 
+Sterowanie można zmienić w **Opcje → Sterowanie**. Na urządzeniach dotykowych lewy joystick porusza postacią, gest przeciągnięcia po prawej stronie obraca kamerę, a przyciski ekranowe skaczą, kucają, sprintują, kopią, stawiają bloki i zmieniają slot hotbara. Na komputerze można włączyć te kontrolki w menu pauzy, zaznaczając **Pokaż sterowanie dotykowe na komputerze**.
+
+Eksperymentalne sterowanie kontrolerem: lewy analog/D-pad — ruch, prawy analog — kamera, A — skok, B — kucanie, X — upuszczenie przedmiotu, kliknięcie lewego analoga — sprint, LT — stawianie, RT — kopanie, Start — pauza/wznowienie. Mapowanie może zależeć od przeglądarki i układu kontrolera; nawigacja po wszystkich ekranach gry nie jest jeszcze obsługiwana.
+
+Język zmienia się w **Opcje → Język**. Katalogi tekstów gry i modów opisano w [dokumentacji modów](./docs/modding.md).
+
 ### Latanie (Creative)
 - Naciśnij `Spacja` dwa razy szybko → włączenie/wyłączenie latania
 - `Spacja` → w górę, `Shift` → w dół
@@ -309,18 +322,18 @@ npm start
 
 | Technologia | Wersja | Zastosowanie |
 |---|---|---|
-| [React](https://react.dev) | 19.2 | UI i komponentowy rendering |
-| [Three.js](https://threejs.org) | 0.183 | Silnik 3D (WebGL) |
-| [React Three Fiber](https://r3f.docs.pmnd.rs) | 9.5 | React renderer dla Three.js |
-| [Rapier](https://rapier.rs) | via @react-three/rapier 2.2 | Fizyka WASM (kolizje, rigid body) |
-| [Zustand](https://zustand.docs.pmnd.rs) | 5.0 | Zarządzanie stanem gry |
-| [PeerJS](https://peerjs.com) | 1.5 | P2P WebRTC multiplayer |
-| [Vite](https://vitejs.dev) | 7.3 | Build tool + dev server |
-| [TypeScript](https://typescriptlang.org) | 5.9 | Typowanie statyczne |
-| [Fastify](https://fastify.dev) | 5.7 | Serwer relay (multiplayer) |
-| [simplex-noise](https://github.com/jwagner/simplex-noise) | 4.0 | Generowanie terenu |
-| [idb-keyval](https://github.com/nicedoc/idb-keyval) | 6.2 | Zapis światów (IndexedDB) |
-| [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) | 0.9 | Szybki raycasting BVH |
+| [React](https://react.dev) | 19.3.1 | UI i komponentowy rendering |
+| [Three.js](https://threejs.org) | 0.188.0 | Silnik 3D (WebGPU/WebGL) |
+| [React Three Fiber](https://r3f.docs.pmnd.rs) | 9.8.2 | React renderer dla Three.js |
+| [Rapier](https://rapier.rs) | via @react-three/rapier 2.2.0 | Fizyka WASM (kolizje, rigid body) |
+| [Zustand](https://zustand.docs.pmnd.rs) | 5.1.1 | Zarządzanie stanem gry |
+| [PeerJS](https://peerjs.com) | 1.5.5 | P2P WebRTC multiplayer |
+| [Vite](https://vitejs.dev) | 8.4.5 | Build tool + dev server |
+| [TypeScript](https://typescriptlang.org) | 7.1.2 | Typowanie statyczne |
+| [Fastify](https://fastify.dev) | 5.12.10 | Serwer relay (multiplayer) |
+| [simplex-noise](https://github.com/jwagner/simplex-noise) | 4.0.3 | Generowanie terenu |
+| [idb-keyval](https://github.com/nicedoc/idb-keyval) | 6.3.0 | Zapis światów (IndexedDB) |
+| [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) | 0.10.1 | Szybki raycasting BVH |
 
 ---
 

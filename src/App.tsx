@@ -24,6 +24,9 @@ import MobileControls from './ui/MobileControls';
 import PreJoinShield from './ui/PreJoinShield';
 import TabList from './ui/TabList';
 import ModuleCrashOverlay from './ui/ModuleCrashOverlay';
+import { refreshModRuntime } from './mods/registry';
+import { initializeTerrainKernel } from './core/terrainKernel';
+import { setModBiomeNoiseKernel } from './core/terrainGen';
 
 const GameCanvas = lazy(() => import('./GameCanvas'));
 const MultiplayerScreen = lazy(() => import('./ui/MultiplayerScreen'));
@@ -45,6 +48,7 @@ const App: React.FC = () => {
     const musicVolume = useGameStore((s) => s.settings.musicVolume);
     const [caps, setCaps] = useState<RendererCapabilities | null>(null);
     const [ready, setReady] = useState(false);
+    const [startupError, setStartupError] = useState<string | null>(null);
     const prevScreenRef = useRef(screen);
 
     useEffect(() => {
@@ -53,24 +57,37 @@ const App: React.FC = () => {
     }, [soundVolume, musicVolume]);
 
     useEffect(() => {
+        let active = true;
         const init = async () => {
-            const detected = await getRendererCaps();
-            setCaps(detected);
-            console.log(`[MC R3F] Renderer: ${detected.label} | GPU: ${detected.gpuName}`);
-            setTimeout(() => {
-                setReady(true);
-                // Smoothly hide HTML loading screen after React is mounted
-                requestAnimationFrame(() => {
-                    const overlay = document.getElementById('loading-overlay');
-                    if (overlay) {
-                        overlay.style.pointerEvents = 'none'; // Disable interactions immediately
-                        overlay.classList.add('fade-out');
-                        setTimeout(() => overlay.remove(), 1000);
-                    }
-                });
-            }, 500);
+            try {
+                const detected = await getRendererCaps();
+                const [, kernel] = await Promise.all([refreshModRuntime(), initializeTerrainKernel()]);
+                setModBiomeNoiseKernel(kernel.modBiomeNoise);
+                if (!active) return;
+                setCaps(detected);
+                console.log(`[MC R3F] Renderer: ${detected.label} | GPU: ${detected.gpuName}`);
+            } catch (error) {
+                console.error('[MC] Startup initialization failed:', error);
+                if (active) setStartupError('Nie udało się wczytać wszystkich ustawień lub modów. Możesz kontynuować bez nich.');
+            } finally {
+                if (active) {
+                    setTimeout(() => {
+                        if (!active) return;
+                        setReady(true);
+                        requestAnimationFrame(() => {
+                            const overlay = document.getElementById('loading-overlay');
+                            if (overlay) {
+                                overlay.style.pointerEvents = 'none';
+                                overlay.classList.add('fade-out');
+                                setTimeout(() => overlay.remove(), 1000);
+                            }
+                        });
+                    }, 500);
+                }
+            }
         };
-        init();
+        void init();
+        return () => { active = false; };
     }, []);
 
     // ─── 100% Game Focus & Shortcut Blocking ────────────────
@@ -128,6 +145,11 @@ const App: React.FC = () => {
     return (
         <ErrorBoundary>
             <MainMenu />
+            {startupError && (
+                <div role="alert" style={{ position: 'fixed', top: 12, left: '50%', transform: 'translateX(-50%)', zIndex: 10001, padding: '10px 16px', background: '#5b3214', color: '#fff', borderRadius: 6 }}>
+                    {startupError}
+                </div>
+            )}
             <KeybindScreen />
             {screen === 'multiplayer' && (
                 <Suspense fallback={(

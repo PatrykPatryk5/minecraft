@@ -27,6 +27,7 @@ const EMISSIVE_ITEMS: Record<number, { color: string; intensity: number; distanc
 const HandheldLight: React.FC = () => {
     const lightRef = useRef<THREE.PointLight>(null);
     const forward = useRef(new THREE.Vector3());
+    const worldPosition = useRef(new THREE.Vector3());
     const currentIntensity = useRef(0);
     const { camera } = useThree();
 
@@ -58,12 +59,10 @@ const HandheldLight: React.FC = () => {
 
         // Follow player camera position (slightly below and in front)
         camera.getWorldDirection(forward.current);
-
-        lightRef.current.position.set(
-            camera.position.x + forward.current.x * 0.3,
-            camera.position.y - 0.3,
-            camera.position.z + forward.current.z * 0.3
-        );
+        camera.getWorldPosition(worldPosition.current);
+        lightRef.current.position.copy(worldPosition.current)
+            .addScaledVector(forward.current, 0.3);
+        lightRef.current.position.y -= 0.3;
 
         // Subtle flicker for held torch
         const t = performance.now() * 0.004;

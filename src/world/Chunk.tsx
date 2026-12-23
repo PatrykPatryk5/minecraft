@@ -12,11 +12,10 @@ import { createTerrainMaterial } from './terrainMaterial';
 // ─── Geometry Pool ───────────────────────────────────────
 const geoPool: THREE.BufferGeometry[] = [];
 const MAX_POOL = 512;
+let nextPhysicsKey = 0;
 
 function getPooledGeo(): THREE.BufferGeometry {
-    const geo = geoPool.pop() || new THREE.BufferGeometry();
-    geo.uuid = THREE.MathUtils.generateUUID();
-    return geo;
+    return geoPool.pop() || new THREE.BufferGeometry();
 }
 
 function returnToPool(geo: THREE.BufferGeometry): void {
@@ -99,12 +98,13 @@ function geometryMatches(geometry: THREE.BufferGeometry | null, data: MeshResult
 interface ChunkProps {
     cx: number;
     cz: number;
-    lod?: 0 | 1 | 2; // 0=full, 1=no AO, 2=simplified
+    lod?: 0 | 1 | 2 | 3; // 0=full, 1=no AO, 2=coarse, 3=far terrain
     hasPhysics?: boolean;
+    castsShadow?: boolean;
     key?: string;
 }
 
-const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = false }) => {
+const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = false, castsShadow = false }) => {
     const key = chunkKey(cx, cz);
     const [version, v_nPx, v_nNx, v_nPz, v_nNz, useShadows] = useGameStore(useShallow((s) => [
         s.chunkVersions[key] ?? 0,
@@ -206,7 +206,7 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
                     : createGeo(result.water);
                 const physicsKey = sameCollisionShape
                     ? previous.physicsKey
-                    : solidGeo?.uuid ?? '';
+                    : solidGeo ? `chunk-physics-${++nextPhysicsKey}` : '';
                 const next = { solidGeo, waterGeo, physicsKey, atlas, chests: result.chests || [] };
                 meshDataRef.current = next;
                 setMeshData(next);
@@ -233,7 +233,7 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
     if (!meshData) return null;
 
     const renderSolidMesh = () => (
-        <mesh geometry={meshData.solidGeo!} frustumCulled={true} castShadow={useShadows && lod === 0} receiveShadow={useShadows && lod <= 1}>
+        <mesh geometry={meshData.solidGeo!} frustumCulled={true} castShadow={useShadows && castsShadow && lod === 0} receiveShadow={useShadows && lod <= 1}>
             <primitive object={solidMaterial} attach="material" />
         </mesh>
     );

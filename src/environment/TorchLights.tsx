@@ -24,7 +24,7 @@ const TorchLights: React.FC = () => {
     const cameraPos = useRef(new THREE.Vector3());
 
     useFrame((state) => {
-        cameraPos.current.copy(state.camera.position);
+        state.camera.getWorldPosition(cameraPos.current);
 
         const now = performance.now();
         if (now - lastScanTime.current > SCAN_INTERVAL_MS) {
@@ -70,7 +70,8 @@ const TorchLights: React.FC = () => {
                     // Skip lights that are too far
                     if (distSq > (SCAN_RADIUS * 16) ** 2) continue;
 
-                    const isRedstone = block === BlockType.REDSTONE_TORCH || block === BlockType.REDSTONE_LAMP;
+                    const isRedstoneTorch = block === BlockType.REDSTONE_TORCH;
+                    const isRedstoneLamp = block === BlockType.REDSTONE_LAMP;
                     const isSoul = block === BlockType.SOUL_TORCH || block === BlockType.SOUL_LANTERN;
                     const isLava = block === BlockType.LAVA;
                     const isCampfire = block === BlockType.CAMPFIRE;
@@ -79,8 +80,9 @@ const TorchLights: React.FC = () => {
                         x: wx + 0.5,
                         y: y + 0.5,
                         z: wz + 0.5,
-                        color: isRedstone ? '#ff3300' : isSoul ? '#11ccff' : isLava ? '#ff6600' : '#ffdd88',
-                        intensity: (block === BlockType.TORCH || block === BlockType.LANTERN || block === BlockType.GLOWSTONE || isLava || isCampfire) ? 1.8 : 1.2,
+                        color: isRedstoneTorch ? '#ff3300' : isSoul ? '#11ccff' : isLava ? '#ff6600' : isRedstoneLamp ? '#ffb84d' : '#ffdd88',
+                        intensity: isRedstoneTorch ? 0.8 : isRedstoneLamp ? 1.6 :
+                            (block === BlockType.TORCH || block === BlockType.LANTERN || block === BlockType.GLOWSTONE || isLava || isCampfire) ? 1.8 : 1.2,
                         distSq,
                         isCampfire
                     });
@@ -96,7 +98,9 @@ const TorchLights: React.FC = () => {
         setLights(prev => {
             if (prev.length !== topLights.length) return topLights;
             for (let i = 0; i < prev.length; i++) {
-                if (prev[i].x !== topLights[i].x || prev[i].y !== topLights[i].y || prev[i].z !== topLights[i].z) {
+                if (prev[i].x !== topLights[i].x || prev[i].y !== topLights[i].y || prev[i].z !== topLights[i].z ||
+                    prev[i].color !== topLights[i].color || prev[i].intensity !== topLights[i].intensity ||
+                    prev[i].isCampfire !== topLights[i].isCampfire) {
                     return topLights;
                 }
             }

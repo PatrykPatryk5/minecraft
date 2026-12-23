@@ -50,6 +50,7 @@ const DeathScreen: React.FC = () => {
         s.setPlayerPos([8, y + 2, 8]);
         s.setHealth(20);
         s.setHunger(20);
+        s.setSaturation(5);
         s.setOxygen(300);
         s.setDead(false);
         s.setOverlay('none');
@@ -63,6 +64,7 @@ const DeathScreen: React.FC = () => {
         s.setDead(false);
         s.setHealth(20);
         s.setHunger(20);
+        s.setSaturation(5);
         s.setOxygen(300);
         s.setOverlay('none');
         setScreen('mainMenu');

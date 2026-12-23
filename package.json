@@ -4,36 +4,40 @@
     "version": "4.0.0",
     "type": "module",
     "scripts": {
+        "predev": "npm run build:wasm",
         "dev": "vite",
+        "prebuild": "npm run build:wasm",
         "build": "tsc -b && vite build",
+        "build:wasm": "asc wasm/terrainKernel.ts --outFile terrainKernel.wasm --optimize --noAssert --runtime stub",
         "preview": "vite preview"
     },
     "dependencies": {
-        "@fastify/compress": "^9.2.0",
-        "@fastify/static": "^10.1.5",
+        "@fastify/compress": "^9.4.2",
+        "@fastify/static": "^11.0.0",
         "@react-three/drei": "^10.7.9",
-        "@react-three/fiber": "^9.8.1",
+        "@react-three/fiber": "^9.8.2",
         "@react-three/rapier": "^2.2.0",
         "@types/seedrandom": "^3.0.8",
         "comlink": "^4.4.2",
-        "fastify": "^5.12.5",
+        "fastify": "^5.12.10",
         "idb-keyval": "^6.3.0",
         "peerjs": "^1.5.5",
-        "react": "^19.3.0",
-        "react-dom": "^19.3.0",
+        "react": "^19.3.1",
+        "react-dom": "^19.3.1",
         "seedrandom": "^3.0.5",
         "simplex-noise": "^4.0.3",
-        "three": "^0.186.1",
-        "three-mesh-bvh": "^0.9.15",
-        "ws": "^8.22.0",
-        "zustand": "^5.0.15"
+        "three": "^0.188.0",
+        "three-mesh-bvh": "^0.10.1",
+        "ws": "^8.23.4",
+        "zustand": "^5.1.1"
     },
     "devDependencies": {
-        "@types/react": "^19.3.0",
+        "@types/react": "^19.3.4",
         "@types/react-dom": "^19.3.0",
-        "@types/three": "^0.186.0",
-        "@vitejs/plugin-react": "^6.1.1",
-        "typescript": "^7.0.2",
-        "vite": "^8.3.2"
+        "@types/three": "^0.188.0",
+        "@vitejs/plugin-react": "^6.4.0",
+        "assemblyscript": "^0.28.21",
+        "typescript": "^7.1.2",
+        "vite": "^8.4.5"
     }
 }

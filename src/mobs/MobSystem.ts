@@ -10,8 +10,8 @@
  *   - Max 30 mobs total, despawn beyond 128 blocks
  */
 
-import useGameStore from '../store/gameStore';
-import { BlockType } from '../core/blockTypes';
+import useGameStore, { type Dimension } from '../store/gameStore';
+import { BLOCK_DATA, BlockType } from '../core/blockTypes';
 import { playSound } from '../audio/sounds';
 import { getNextStep, isSolid } from './pathfinding';
 import { MAX_HEIGHT } from '../core/terrainGen';
@@ -23,6 +23,8 @@ export type MobType = 'zombie' | 'skeleton' | 'creeper' | 'pig' | 'cow' | 'sheep
 export interface Mob {
     id: number;
     type: MobType;
+    dimension: Dimension;
+    eggLayTimer: number;
     pos: [number, number, number];
     vel: [number, number, number];
     knockback: [number, number, number];
@@ -59,22 +61,39 @@ const DESPAWN_DISTANCE = 128;
 const HOSTILE_DETECT_RANGE = 16;
 const ATTACK_RANGE = 2.0;
 const ATTACK_COOLDOWN = 1000; // ms
+const MOB_MELEE_RANGE = 3;
 const CREEPER_FUSE_TIME = 2000; // ms
 const CREEPER_EXPLODE_RADIUS = 3;
 const GRAVITY = -28;
+const MOB_HITBOXES: Record<MobType, { height: number; radius: number }> = {
+    zombie: { height: 1.8, radius: 0.36 },
+    skeleton: { height: 1.8, radius: 0.3 },
+    creeper: { height: 1.7, radius: 0.36 },
+    spider: { height: 0.65, radius: 0.48 },
+    enderman: { height: 2.6, radius: 0.36 },
+    blaze: { height: 1.7, radius: 0.42 },
+    pig: { height: 0.95, radius: 0.42 },
+    cow: { height: 1.25, radius: 0.46 },
+    sheep: { height: 1.15, radius: 0.42 },
+    chicken: { height: 0.75, radius: 0.25 },
+    wolf: { height: 0.75, radius: 0.35 },
+};
 
 let nextMobId = 1;
 let lastSpawnCheck = 0;
-const SPAWN_INTERVAL = 1000; // Check every 400ms (standard MC is 400ms)
+const SPAWN_INTERVAL = 1000;
 
 // ─── Core Functions ─────────────────────────────────────
 
 /** Create a new mob at position */
 export function spawnMob(type: MobType, x: number, y: number, z: number): Mob {
     const stats = MOB_STATS[type];
+    const dimension = useGameStore.getState().dimension;
     return {
         id: nextMobId++,
         type,
+        dimension,
+        eggLayTimer: type === 'chicken' ? 45 + Math.random() * 45 : 0,
         pos: [x, y, z],
         vel: [0, 0, 0],
         knockback: [0, 0, 0],
@@ -98,8 +117,13 @@ export function updateMobs(delta: number): void {
     const now = Date.now();
     let changed = false;
 
+    let activeMobCount = mobs.reduce(
+        (count, mob) => count + ((mob.dimension ?? 'overworld') === s.dimension ? 1 : 0),
+        0,
+    );
+
     // Spawn check
-    if (now - lastSpawnCheck > SPAWN_INTERVAL && mobs.length < MAX_MOBS) {
+    if (now - lastSpawnCheck > SPAWN_INTERVAL && activeMobCount < MAX_MOBS) {
         lastSpawnCheck = now;
 
         // Multiple pack attempts per check
@@ -107,10 +131,11 @@ export function updateMobs(delta: number): void {
             // Pack spawning: try to spawn 2-6 mobs in a flock
             const packSize = 2 + Math.floor(Math.random() * 5);
             for (let p = 0; p < packSize; p++) {
-                if (mobs.length >= MAX_MOBS) break;
+                if (activeMobCount >= MAX_MOBS) break;
                 const newMob = trySpawnMob(playerPos, s.dayTime);
                 if (newMob) {
                     mobs.push(newMob);
+                    activeMobCount++;
                     changed = true;
                 }
             }
@@ -120,6 +145,7 @@ export function updateMobs(delta: number): void {
     // Update each mob
     for (let i = mobs.length - 1; i >= 0; i--) {
         const mob = mobs[i]; // No need to spread yet
+        if ((mob.dimension ?? 'overworld') !== s.dimension) continue;
         const stats = MOB_STATS[mob.type as MobType];
 
         // Distance to player
@@ -197,6 +223,18 @@ export function updateMobs(delta: number): void {
         const onCampfire = blockBelow === BlockType.CAMPFIRE;
         const onHotBlock = onMagma || onCampfire;
 
+        if (mobCopy.type === 'chicken') {
+            mobCopy.eggLayTimer = (mobCopy.eggLayTimer ?? 45 + Math.random() * 45) - delta * updateInterval;
+            if (mobCopy.eggLayTimer <= 0) {
+                s.addDroppedItem(
+                    BlockType.EGG,
+                    [mobCopy.pos[0], mobCopy.pos[1] + 0.2, mobCopy.pos[2]],
+                    [(Math.random() - 0.5) * 0.2, 0.25, (Math.random() - 0.5) * 0.2],
+                );
+                mobCopy.eggLayTimer = 45 + Math.random() * 45;
+            }
+        }
+
         if (mobCopy.type !== 'blaze') { // Blazes are immune to fire/lava
             if (inLava || inFire || onHotBlock) {
                 const dmgRate = inLava ? 4 : 2;
@@ -234,7 +272,12 @@ export function updateMobs(delta: number): void {
                 }
             } else {
                 mobCopy.target = null;
-                mobCopy.state = mobCopy.state === 'chase' ? 'wander' : mobCopy.state;
+                if (mobCopy.state === 'fuse') {
+                    mobCopy.state = 'idle';
+                    mobCopy.fuseTimer = 0;
+                } else if (mobCopy.state === 'chase') {
+                    mobCopy.state = 'wander';
+                }
             }
 
             // Creeper special behavior
@@ -242,7 +285,7 @@ export function updateMobs(delta: number): void {
                 mobCopy.state = 'fuse';
                 mobCopy.fuseTimer += delta * updateInterval * 1000;
                 if (mobCopy.fuseTimer >= CREEPER_FUSE_TIME) {
-                    creeperExplode(mobCopy);
+                    creeperExplode(mobCopy, mobs);
                     mobs.splice(i, 1);
                     changed = true;
                     continue;
@@ -416,18 +459,26 @@ export function updateMobs(delta: number): void {
 
             if (mobCopy.type === 'cow') {
                 const count = 1 + Math.floor(Math.random() * 3);
-                s.addDroppedItem(BlockType.BEEF_RAW, [mx, my + 0.5, mz], dropVel());
-                s.addDroppedItem(BlockType.LEATHER, [mx, my + 0.5, mz], dropVel());
-                if (count > 1) s.addDroppedItem(BlockType.BEEF_RAW, [mx + 0.2, my + 0.5, mz], dropVel());
+                for (let i = 0; i < count; i++) {
+                    s.addDroppedItem(BlockType.BEEF_RAW, [mx + i * 0.1, my + 0.5, mz], dropVel());
+                }
+                const leatherCount = Math.floor(Math.random() * 3);
+                for (let i = 0; i < leatherCount; i++) {
+                    s.addDroppedItem(BlockType.LEATHER, [mx + i * 0.1, my + 0.5, mz], dropVel());
+                }
             }
             if (mobCopy.type === 'pig') {
                 const count = 1 + Math.floor(Math.random() * 3);
-                s.addDroppedItem(BlockType.PORKCHOP_RAW, [mx, my + 0.5, mz], dropVel());
-                if (count > 1) s.addDroppedItem(BlockType.PORKCHOP_RAW, [mx + 0.2, my + 0.5, mz], dropVel());
+                for (let i = 0; i < count; i++) {
+                    s.addDroppedItem(BlockType.PORKCHOP_RAW, [mx + i * 0.1, my + 0.5, mz], dropVel());
+                }
             }
             if (mobCopy.type === 'sheep') {
+                const muttonCount = 1 + Math.floor(Math.random() * 2);
                 s.addDroppedItem(BlockType.WOOL_WHITE, [mx, my + 0.5, mz], dropVel());
-                if (Math.random() < 0.5) s.addDroppedItem(BlockType.PORKCHOP_RAW, [mx, my + 0.5, mz], dropVel()); // mutton (reuse pork)
+                for (let i = 0; i < muttonCount; i++) {
+                    s.addDroppedItem(BlockType.MUTTON_RAW, [mx + i * 0.1, my + 0.5, mz], dropVel());
+                }
             }
             if (mobCopy.type === 'chicken') {
                 s.addDroppedItem(BlockType.CHICKEN_RAW, [mx, my + 0.5, mz], dropVel());
@@ -444,8 +495,13 @@ export function updateMobs(delta: number): void {
                 for (let a = 0; a < arrows; a++) s.addDroppedItem(BlockType.ARROW, [mx + a * 0.1, my + 0.5, mz], dropVel());
             }
             if (mobCopy.type === 'spider') {
-                if (Math.random() < 0.5) s.addDroppedItem(BlockType.STRING, [mx, my + 0.5, mz], dropVel());
-                if (Math.random() < 0.1) s.addDroppedItem(BlockType.STRING, [mx + 0.1, my + 0.5, mz], dropVel()); // spider eye item
+                const stringCount = Math.floor(Math.random() * 3);
+                for (let i = 0; i < stringCount; i++) {
+                    s.addDroppedItem(BlockType.STRING, [mx + i * 0.1, my + 0.5, mz], dropVel());
+                }
+                if (Math.random() < 1 / 3) {
+                    s.addDroppedItem(BlockType.SPIDER_EYE, [mx + 0.2, my + 0.5, mz], dropVel());
+                }
             }
             if (mobCopy.type === 'enderman') {
                 if (Math.random() < 0.5) s.addDroppedItem(BlockType.ENDER_PEARL, [mx, my + 0.5, mz], dropVel());
@@ -478,43 +534,82 @@ export function updateMobs(delta: number): void {
 }
 
 /** Damage a mob at the given position (returns true if hit) */
-export function attackMob(px: number, py: number, pz: number, direction: [number, number, number], damage: number): boolean {
+export function attackMob(
+    px: number,
+    py: number,
+    pz: number,
+    direction: [number, number, number],
+    damage: number,
+    maxDistance = MOB_MELEE_RANGE,
+): boolean {
     const s = useGameStore.getState();
     const mobs = [...s.mobs];
+    const directionLength = Math.hypot(direction[0], direction[1], direction[2]);
+    if (directionLength < 1e-6) return false;
+
+    const rayDirection = direction.map((component) => component / directionLength);
+    let hitIndex = -1;
+    let hitDistance = maxDistance;
 
     for (let i = 0; i < mobs.length; i++) {
         const mob = mobs[i];
-        const dx = mob.pos[0] - px;
-        const dy = mob.pos[1] - py;
-        const dz = mob.pos[2] - pz;
-        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        const hitbox = MOB_HITBOXES[mob.type as MobType];
+        const bounds = [
+            [mob.pos[0] - hitbox.radius, mob.pos[0] + hitbox.radius],
+            [mob.pos[1], mob.pos[1] + hitbox.height],
+            [mob.pos[2] - hitbox.radius, mob.pos[2] + hitbox.radius],
+        ];
+        let near = 0;
+        let far = hitDistance;
+        let intersects = true;
 
-        if (dist < 3) {
-            // Check if roughly in the direction we're looking
-            const dot = dx * direction[0] + dy * direction[1] + dz * direction[2];
-            if (dot > 0) {
-                const updated = { ...mob };
-                // Apply damage using a consistent method
-                updated.health -= damage; // Direct health modification as there's no mob.takeDamage
-                updated.hurtTimer = 500;
-                updated.state = 'flee';
-                // Knockback
-                const kbStr = 5;
-                updated.vel = [0, 3, 0];
-                // An exact overlap has no geometric direction to normalize;
-                // use the mob's facing as a stable fallback instead of NaNs.
-                const knockbackDirection = dist > 1e-6
-                    ? [dx / dist, dz / dist] as const
-                    : [Math.sin(mob.rotation), Math.cos(mob.rotation)] as const;
-                updated.knockback = [knockbackDirection[0] * kbStr, 0, knockbackDirection[1] * kbStr];
-                mobs[i] = updated;
-                s.setMobs(mobs);
-                playSound('hurt');
-                return true;
+        for (let axis = 0; axis < 3; axis++) {
+            const origin = axis === 0 ? px : axis === 1 ? py : pz;
+            const component = rayDirection[axis];
+            const [min, max] = bounds[axis];
+            if (Math.abs(component) < 1e-8) {
+                if (origin < min || origin > max) {
+                    intersects = false;
+                    break;
+                }
+                continue;
+            }
+
+            const first = (min - origin) / component;
+            const second = (max - origin) / component;
+            near = Math.max(near, Math.min(first, second));
+            far = Math.min(far, Math.max(first, second));
+            if (near > far) {
+                intersects = false;
+                break;
             }
         }
+
+        if (intersects && near <= hitDistance) {
+            hitDistance = near;
+            hitIndex = i;
+        }
     }
-    return false;
+
+    if (hitIndex < 0) return false;
+
+    const mob = mobs[hitIndex];
+    const dx = mob.pos[0] - px;
+    const dz = mob.pos[2] - pz;
+    const horizontalDistance = Math.hypot(dx, dz);
+    const updated = { ...mob };
+    updated.health -= damage;
+    updated.hurtTimer = 500;
+    updated.state = 'flee';
+    updated.vel = [0, 3, 0];
+    const knockbackDirection = horizontalDistance > 1e-6
+        ? [dx / horizontalDistance, dz / horizontalDistance] as const
+        : [Math.sin(mob.rotation), Math.cos(mob.rotation)] as const;
+    updated.knockback = [knockbackDirection[0] * 5, 0, knockbackDirection[1] * 5];
+    mobs[hitIndex] = updated;
+    s.setMobs(mobs);
+    playSound('hurt');
+    return true;
 }
 
 // ─── Helper Functions ───────────────────────────────────
@@ -538,6 +633,19 @@ function trySpawnMob(playerPos: [number, number, number], dayTime: number): Mob 
     if (!s.chunks[`${cx},${cz}`]) return null; // Avoid spawning in unloaded chunks
 
     const groundBlock = s.getBlock(Math.floor(x), Math.floor(y), Math.floor(z));
+    const spawnX = Math.floor(x);
+    const spawnZ = Math.floor(z);
+    const feetBlock = s.getBlock(spawnX, y + 1, spawnZ);
+    const headBlock = s.getBlock(spawnX, y + 2, spawnZ);
+    const blocksSpawn = (block: number) => block !== BlockType.AIR && !!BLOCK_DATA[block]?.solid;
+    const isHazard = (block: number) =>
+        block === BlockType.WATER || block === BlockType.LAVA || block === BlockType.FIRE;
+    if (!groundBlock || !BLOCK_DATA[groundBlock]?.solid ||
+        blocksSpawn(feetBlock) || blocksSpawn(headBlock) ||
+        isHazard(feetBlock) || isHazard(headBlock) ||
+        groundBlock === BlockType.MAGMA_BLOCK || groundBlock === BlockType.CAMPFIRE) {
+        return null;
+    }
 
     // Choose mob type based on time/luck
     let type: MobType = 'pig'; // Default
@@ -588,7 +696,7 @@ const CACHE_TTL = 2000; // 2s
 function getGroundLevel(x: number, z: number, s: ReturnType<typeof useGameStore.getState>): number {
     const bx = Math.floor(x);
     const bz = Math.floor(z);
-    const key = `${bx},${bz}`;
+    const key = `${s.worldSeed}:${s.dimension}:${bx},${bz}`;
     const now = Date.now();
 
     const cached = heightmapCache.get(key);
@@ -596,7 +704,7 @@ function getGroundLevel(x: number, z: number, s: ReturnType<typeof useGameStore.
         return cached.y;
     }
 
-    let foundY = 64;
+    let foundY = 0;
     for (let y = MAX_HEIGHT - 1; y > 0; y--) {
         const block = s.getBlock(bx, y, bz);
         if (block && block !== BlockType.AIR && block !== BlockType.WATER &&
@@ -619,7 +727,7 @@ function getGroundLevel(x: number, z: number, s: ReturnType<typeof useGameStore.
     return foundY;
 }
 
-function creeperExplode(mob: Mob): void {
+function creeperExplode(mob: Mob, mobs: Mob[]): void {
     const s = useGameStore.getState();
     const [x, y, z] = mob.pos;
     const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
@@ -684,32 +792,41 @@ function creeperExplode(mob: Mob): void {
         }
     }
 
-    // Knockback Mobs
-    const currentMobs = s.mobs;
-    let mobsChanged = false;
-    for (const m of currentMobs) {
-        if (m.id === mob.id || (m.health !== undefined && m.health <= 0)) continue;
+    // Apply mob damage and impulses to the active simulation list. Committing
+    // a separate store snapshot here could be overwritten by updateMobs later
+    // in the same tick.
+    for (let i = 0; i < mobs.length; i++) {
+        const m = mobs[i];
+        if (m.id === mob.id || m.health <= 0) continue;
         const mdx = m.pos[0] - x;
         const mdy = m.pos[1] - y;
         const mdz = m.pos[2] - z;
         const mDist = Math.sqrt(mdx * mdx + mdy * mdy + mdz * mdz);
-        if (mDist < CREEPER_EXPLODE_RADIUS * 2.5) {
-            const force = Math.max(0, 20 * (1 - mDist / (CREEPER_EXPLODE_RADIUS * 2.5)));
-            if (force > 0 && mDist > 0) {
-                m.vel[0] += (mdx / mDist) * force;
-                m.vel[1] += (mdy / mDist) * force + force * 0.4;
-                m.vel[2] += (mdz / mDist) * force;
+        const blastRadius = CREEPER_EXPLODE_RADIUS * 2.5;
+        if (mDist >= blastRadius) continue;
 
-                // Also damage the mob
-                const dmg = Math.round(15 * (1 - mDist / (CREEPER_EXPLODE_RADIUS * 2.5)));
-                m.health = (m.health ?? 20) - dmg;
-                m.hurtTime = 10;
-                mobsChanged = true;
-            }
-        }
-    }
-    if (mobsChanged) {
-        s.setMobs([...currentMobs]);
+        const falloff = 1 - mDist / blastRadius;
+        const force = 20 * falloff;
+        const directionX = mDist > 1e-6 ? mdx / mDist : Math.sin(m.rotation);
+        const directionY = mDist > 1e-6 ? mdy / mDist : 0;
+        const directionZ = mDist > 1e-6 ? mdz / mDist : Math.cos(m.rotation);
+        const damage = Math.round(15 * falloff);
+
+        mobs[i] = {
+            ...m,
+            health: m.health - damage,
+            hurtTimer: 500,
+            knockback: [
+                m.knockback[0] + directionX * force,
+                m.knockback[1],
+                m.knockback[2] + directionZ * force,
+            ],
+            vel: [
+                m.vel[0],
+                m.vel[1] + directionY * force + force * 0.4,
+                m.vel[2],
+            ],
+        };
     }
 
     // Global event for other physical entities (e.g. dropped items)

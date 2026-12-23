@@ -37,7 +37,7 @@ const ChestScreen: React.FC = () => {
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.code === 'Escape' || e.code === 'KeyE') {
+            if (e.code === 'Escape' || e.code === useGameStore.getState().settings.keybinds.inventory) {
                 if (useGameStore.getState().activeOverlay === 'chest') {
                     e.preventDefault(); e.stopPropagation();
                     closeChest();

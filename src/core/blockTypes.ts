@@ -376,6 +376,10 @@ export enum BlockType {
     FISHING_ROD = 813,
     DIAMOND_HORSE_ARMOR = 814,
     COPPER_GRATE = 815,
+    MUTTON_RAW = 816,
+    MUTTON_COOKED = 817,
+    SPIDER_EYE = 818,
+    EGG = 819,
 }
 
 // ─── Block Data Interface ────────────────────────────────
@@ -394,6 +398,7 @@ export interface BlockInfo {
     readonly stackSize?: number;   // max per stack (default 64)
     readonly light?: number;       // emits light 0-15
     readonly foodRestore?: number; // hunger points restored
+    readonly saturationModifier?: number;
     readonly armorPoints?: number; // armor points provided
     readonly emissive?: boolean;   // emits light (visual glow)
     readonly maxDurability?: number; // amount of uses before tool breaks
@@ -559,26 +564,30 @@ export const BLOCK_DATA: Record<number, BlockInfo> = {
     [BlockType.LAVA_BUCKET]: { name: 'Wiadro Lawy', color: '#cc6622', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1 },
     [BlockType.FLINT_AND_STEEL]: { name: 'Krzesiwo', color: '#aaaaaa', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, maxDurability: 64 },
     [BlockType.SHEARS]: { name: 'Nożyce', color: '#aaaaaa', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1 },
-    [BlockType.BOW]: { name: 'Łuk', color: '#855E42', transparent: true, solid: false, breakTime: 0, isItem: true, maxDurability: 384 },
+    [BlockType.BOW]: { name: 'Łuk', color: '#855E42', transparent: true, solid: false, breakTime: 0, isItem: true, stackSize: 1, maxDurability: 384 },
     [BlockType.ARROW]: { name: 'Strzała', color: '#E5E4E2', transparent: true, solid: false, breakTime: 0, isItem: true, stackSize: 64 },
     [BlockType.COMPASS]: { name: 'Kompas', color: '#cccccc', transparent: false, solid: false, breakTime: 0, isItem: true },
     [BlockType.CLOCK]: { name: 'Zegar', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true },
     // ─── Food ────────────────────────────────────────────
-    [BlockType.APPLE]: { name: 'Jabłko', color: '#cc2222', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 4 },
-    [BlockType.BREAD]: { name: 'Chleb', color: '#c8a030', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 5 },
-    [BlockType.PORKCHOP_RAW]: { name: 'Surowa Wieprzowina', color: '#ee9988', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 3 },
-    [BlockType.PORKCHOP_COOKED]: { name: 'Pieczona Wieprzowina', color: '#cc7744', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 8 },
-    [BlockType.BEEF_RAW]: { name: 'Surowa Wołowina', color: '#cc6655', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 3 },
-    [BlockType.STEAK]: { name: 'Stek', color: '#bb5533', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 8 },
-    [BlockType.CHICKEN_RAW]: { name: 'Surowy Kurczak', color: '#ffbbaa', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2 },
-    [BlockType.CHICKEN_COOKED]: { name: 'Pieczony Kurczak', color: '#cc8855', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 6 },
-    [BlockType.CARROT]: { name: 'Marchewka', color: '#ee8822', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 3 },
-    [BlockType.POTATO]: { name: 'Ziemniak', color: '#ccaa55', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 1 },
-    [BlockType.BAKED_POTATO]: { name: 'Pieczony Ziemniak', color: '#bb9944', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 5 },
-    [BlockType.GOLDEN_APPLE]: { name: 'Złote Jabłko', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 4 },
-    [BlockType.COOKIE]: { name: 'Ciasteczko', color: '#cc8833', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2 },
-    [BlockType.MELON_SLICE]: { name: 'Kawałek Arbuza', color: '#cc3333', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2 },
-    [BlockType.MUSHROOM_STEW]: { name: 'Zupa Grzybowa', color: '#bb6644', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, foodRestore: 6 },
+    [BlockType.APPLE]: { name: 'Jabłko', color: '#cc2222', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 4, saturationModifier: 0.3 },
+    [BlockType.BREAD]: { name: 'Chleb', color: '#c8a030', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 5, saturationModifier: 0.6 },
+    [BlockType.PORKCHOP_RAW]: { name: 'Surowa Wieprzowina', color: '#ee9988', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 3, saturationModifier: 0.3 },
+    [BlockType.PORKCHOP_COOKED]: { name: 'Pieczona Wieprzowina', color: '#cc7744', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 8, saturationModifier: 0.8 },
+    [BlockType.MUTTON_RAW]: { name: 'Surowa Baranina', color: '#c98276', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2, saturationModifier: 0.3 },
+    [BlockType.MUTTON_COOKED]: { name: 'Pieczona Baranina', color: '#a94f37', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 6, saturationModifier: 0.8 },
+    [BlockType.SPIDER_EYE]: { name: 'Oko Pająka', color: '#b84135', transparent: false, solid: false, breakTime: 0, isItem: true },
+    [BlockType.EGG]: { name: 'Jajko', color: '#f1ead8', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 16 },
+    [BlockType.BEEF_RAW]: { name: 'Surowa Wołowina', color: '#cc6655', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 3, saturationModifier: 0.3 },
+    [BlockType.STEAK]: { name: 'Stek', color: '#bb5533', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 8, saturationModifier: 0.8 },
+    [BlockType.CHICKEN_RAW]: { name: 'Surowy Kurczak', color: '#ffbbaa', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2, saturationModifier: 0.3 },
+    [BlockType.CHICKEN_COOKED]: { name: 'Pieczony Kurczak', color: '#cc8855', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 6, saturationModifier: 0.6 },
+    [BlockType.CARROT]: { name: 'Marchewka', color: '#ee8822', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 3, saturationModifier: 0.6 },
+    [BlockType.POTATO]: { name: 'Ziemniak', color: '#ccaa55', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 1, saturationModifier: 0.3 },
+    [BlockType.BAKED_POTATO]: { name: 'Pieczony Ziemniak', color: '#bb9944', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 5, saturationModifier: 0.6 },
+    [BlockType.GOLDEN_APPLE]: { name: 'Złote Jabłko', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 4, saturationModifier: 1.2 },
+    [BlockType.COOKIE]: { name: 'Ciasteczko', color: '#cc8833', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2, saturationModifier: 0.1 },
+    [BlockType.MELON_SLICE]: { name: 'Kawałek Arbuza', color: '#cc3333', transparent: false, solid: false, breakTime: 0, isItem: true, foodRestore: 2, saturationModifier: 0.3 },
+    [BlockType.MUSHROOM_STEW]: { name: 'Zupa Grzybowa', color: '#bb6644', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, foodRestore: 6, saturationModifier: 0.6 },
     // ─── Farming ────────────────────────────────────────
     [BlockType.FARMLAND]: { name: 'Ziemia Uprawna', color: '#6b4226', top: '#4b3216', transparent: false, solid: true, breakTime: 0.6, tool: 'shovel' },
     [BlockType.SEEDS]: { name: 'Nasiona', color: '#88cc44', transparent: false, solid: false, breakTime: 0, isItem: true },
@@ -592,26 +601,26 @@ export const BLOCK_DATA: Record<number, BlockInfo> = {
     [BlockType.WHEAT_6]: { name: 'Pszenica (etap 6)', color: '#cccc00', transparent: true, solid: false, breakTime: 0 },
     [BlockType.WHEAT_7]: { name: 'Pszenica (gotowa)', color: '#dccfa0', transparent: true, solid: false, breakTime: 0 },
     // ─── Armor ───────────────────────────────────────────
-    [BlockType.LEATHER_HELMET]: { name: 'Skórzany Hełm', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 1, maxDurability: 55 },
-    [BlockType.LEATHER_CHESTPLATE]: { name: 'Skórzany Napierśnik', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 3, maxDurability: 80 },
-    [BlockType.LEATHER_LEGGINGS]: { name: 'Skórzane Spodnie', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 2, maxDurability: 75 },
-    [BlockType.LEATHER_BOOTS]: { name: 'Skórzane Buty', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 1, maxDurability: 65 },
-    [BlockType.IRON_HELMET]: { name: 'Żelazny Hełm', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 2, maxDurability: 165 },
-    [BlockType.IRON_CHESTPLATE]: { name: 'Żelazny Napierśnik', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 6, maxDurability: 240 },
-    [BlockType.IRON_LEGGINGS]: { name: 'Żelazne Spodnie', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 5, maxDurability: 225 },
-    [BlockType.IRON_BOOTS]: { name: 'Żelazne Buty', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 2, maxDurability: 195 },
-    [BlockType.GOLD_HELMET]: { name: 'Złoty Hełm', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 2, maxDurability: 77 },
-    [BlockType.GOLD_CHESTPLATE]: { name: 'Złoty Napierśnik', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 5, maxDurability: 112 },
-    [BlockType.GOLD_LEGGINGS]: { name: 'Złote Spodnie', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 3, maxDurability: 105 },
-    [BlockType.GOLD_BOOTS]: { name: 'Złote Buty', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 1, maxDurability: 91 },
-    [BlockType.DIAMOND_HELMET]: { name: 'Diamentowy Hełm', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 3, maxDurability: 363 },
-    [BlockType.DIAMOND_CHESTPLATE]: { name: 'Diamentowy Napierśnik', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 8, maxDurability: 528 },
-    [BlockType.DIAMOND_LEGGINGS]: { name: 'Diamentowe Spodnie', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 6, maxDurability: 495 },
-    [BlockType.DIAMOND_BOOTS]: { name: 'Diamentowe Buty', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 3, maxDurability: 429 },
+    [BlockType.LEATHER_HELMET]: { name: 'Skórzany Hełm', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 1, maxDurability: 55 },
+    [BlockType.LEATHER_CHESTPLATE]: { name: 'Skórzany Napierśnik', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 3, maxDurability: 80 },
+    [BlockType.LEATHER_LEGGINGS]: { name: 'Skórzane Spodnie', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 2, maxDurability: 75 },
+    [BlockType.LEATHER_BOOTS]: { name: 'Skórzane Buty', color: '#8B4513', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 1, maxDurability: 65 },
+    [BlockType.IRON_HELMET]: { name: 'Żelazny Hełm', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 2, maxDurability: 165 },
+    [BlockType.IRON_CHESTPLATE]: { name: 'Żelazny Napierśnik', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 6, maxDurability: 240 },
+    [BlockType.IRON_LEGGINGS]: { name: 'Żelazne Spodnie', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 5, maxDurability: 225 },
+    [BlockType.IRON_BOOTS]: { name: 'Żelazne Buty', color: '#c0c0c0', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 2, maxDurability: 195 },
+    [BlockType.GOLD_HELMET]: { name: 'Złoty Hełm', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 2, maxDurability: 77 },
+    [BlockType.GOLD_CHESTPLATE]: { name: 'Złoty Napierśnik', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 5, maxDurability: 112 },
+    [BlockType.GOLD_LEGGINGS]: { name: 'Złote Spodnie', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 3, maxDurability: 105 },
+    [BlockType.GOLD_BOOTS]: { name: 'Złote Buty', color: '#ffd700', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 1, maxDurability: 91 },
+    [BlockType.DIAMOND_HELMET]: { name: 'Diamentowy Hełm', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 3, maxDurability: 363 },
+    [BlockType.DIAMOND_CHESTPLATE]: { name: 'Diamentowy Napierśnik', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 8, maxDurability: 528 },
+    [BlockType.DIAMOND_LEGGINGS]: { name: 'Diamentowe Spodnie', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 6, maxDurability: 495 },
+    [BlockType.DIAMOND_BOOTS]: { name: 'Diamentowe Buty', color: '#55ffff', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 3, maxDurability: 429 },
     // ─── Special Blocks ──────────────────────────────────
     [BlockType.WET_SPONGE]: { name: 'Mokra Gąbka', color: '#aaaa11', top: '#bbbb11', transparent: false, solid: true, breakTime: 0.6, tool: 'hoe' },
     // ─── Progression Items ───────────────────────────────
-    [BlockType.ENDER_PEARL]: { name: 'Perła Endera', color: '#1a7a5e', transparent: false, solid: false, breakTime: 0, isItem: true },
+    [BlockType.ENDER_PEARL]: { name: 'Perła Endera', color: '#1a7a5e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 16 },
     [BlockType.BLAZE_ROD]: { name: 'Pręt Blaze', color: '#ffaa00', transparent: false, solid: false, breakTime: 0, isItem: true },
     [BlockType.BLAZE_POWDER]: { name: 'Proszek Blaze', color: '#ffcc00', transparent: false, solid: false, breakTime: 0, isItem: true },
     [BlockType.EYE_OF_ENDER]: { name: 'Oko Endera', color: '#00cc77', transparent: false, solid: false, breakTime: 0, isItem: true },
@@ -716,20 +725,20 @@ export const BLOCK_DATA: Record<number, BlockInfo> = {
     [BlockType.MANGROVE_LEAVES]: { name: 'Liście Namorzynu', color: '#3b5a22', transparent: true, solid: true, breakTime: 0.2 },
 
     // ─── Food Fixes ──────────────────────────────────
-    [BlockType.CAKE]: { name: 'Ciasto', color: '#ffffff', top: '#cc2222', transparent: true, solid: true, breakTime: 0.1, foodRestore: 14 },
+    [BlockType.CAKE]: { name: 'Ciasto', color: '#ffffff', top: '#cc2222', transparent: true, solid: true, breakTime: 0.1, foodRestore: 14, saturationModifier: 0.1 },
 
     // ─── Netherite Items ──────────────────────────────
     [BlockType.NETHERITE_SCRAP]: { name: 'Odłamek Netheritu', color: '#4d3b3b', transparent: false, solid: false, breakTime: 0, isItem: true },
     [BlockType.NETHERITE_INGOT]: { name: 'Sztabka Netheritu', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true },
-    [BlockType.NETHERITE_PICKAXE]: { name: 'Netheritowy Kilof', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, toolPower: 6, maxDurability: 2031 },
-    [BlockType.NETHERITE_AXE]: { name: 'Netheritowa Siekiera', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, toolPower: 6, maxDurability: 2031 },
-    [BlockType.NETHERITE_SHOVEL]: { name: 'Netheritowa Łopata', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, toolPower: 6, maxDurability: 2031 },
-    [BlockType.NETHERITE_SWORD]: { name: 'Netheritowy Miecz', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, toolPower: 6, maxDurability: 2031 },
-    [BlockType.NETHERITE_HOE]: { name: 'Netheritowa Motyka', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, toolPower: 6, maxDurability: 2031 },
-    [BlockType.NETHERITE_HELMET]: { name: 'Netheritowy Hełm', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 3, maxDurability: 407 },
-    [BlockType.NETHERITE_CHESTPLATE]: { name: 'Netheritowy Napierśnik', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 8, maxDurability: 592 },
-    [BlockType.NETHERITE_LEGGINGS]: { name: 'Netheritowe Spodnie', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 6, maxDurability: 555 },
-    [BlockType.NETHERITE_BOOTS]: { name: 'Netheritowe Buty', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, armorPoints: 3, maxDurability: 481 },
+    [BlockType.NETHERITE_PICKAXE]: { name: 'Netheritowy Kilof', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, toolPower: 6, maxDurability: 2031 },
+    [BlockType.NETHERITE_AXE]: { name: 'Netheritowa Siekiera', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, toolPower: 6, maxDurability: 2031 },
+    [BlockType.NETHERITE_SHOVEL]: { name: 'Netheritowa Łopata', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, toolPower: 6, maxDurability: 2031 },
+    [BlockType.NETHERITE_SWORD]: { name: 'Netheritowy Miecz', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, toolPower: 6, maxDurability: 2031 },
+    [BlockType.NETHERITE_HOE]: { name: 'Netheritowa Motyka', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, toolPower: 6, maxDurability: 2031 },
+    [BlockType.NETHERITE_HELMET]: { name: 'Netheritowy Hełm', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 3, maxDurability: 407 },
+    [BlockType.NETHERITE_CHESTPLATE]: { name: 'Netheritowy Napierśnik', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 8, maxDurability: 592 },
+    [BlockType.NETHERITE_LEGGINGS]: { name: 'Netheritowe Spodnie', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 6, maxDurability: 555 },
+    [BlockType.NETHERITE_BOOTS]: { name: 'Netheritowe Buty', color: '#312e2e', transparent: false, solid: false, breakTime: 0, isItem: true, stackSize: 1, armorPoints: 3, maxDurability: 481 },
     [BlockType.MUSIC_DISC_1]: { name: 'Płyta Muzyczna (Muzo)', color: '#1db954', transparent: false, solid: false, breakTime: 0, isItem: true, isMusicDisc: true },
     [BlockType.MUSIC_DISC_2]: { name: 'Płyta Muzyczna (Retro)', color: '#ff5555', transparent: false, solid: false, breakTime: 0, isItem: true, isMusicDisc: true },
     [BlockType.MUSIC_DISC_3]: { name: 'Płyta Muzyczna (Creepy)', color: '#60a5fa', transparent: false, solid: false, breakTime: 0, isItem: true, isMusicDisc: true },
@@ -782,7 +791,7 @@ export const BLOCK_DATA: Record<number, BlockInfo> = {
     [BlockType.BAMBOO_MOSAIC]: { name: 'Mozaika Bambusowa', color: '#978c4a', transparent: false, solid: true, breakTime: 2.0, tool: 'axe' },
     [BlockType.END_CRYSTAL]: { name: 'Kryształ Endu', color: '#ff55ff', transparent: true, solid: false, breakTime: 0, isItem: true },
     [BlockType.DRAGON_BREATH]: { name: 'Smoczy Oddech', color: '#ff33ff', transparent: true, solid: false, breakTime: 0, isItem: true },
-    [BlockType.TOTEM_OF_UNDYING]: { name: 'Totem Nieśmiertelności', color: '#ffff55', transparent: true, solid: false, breakTime: 0, isItem: true },
+    [BlockType.TOTEM_OF_UNDYING]: { name: 'Totem Nieśmiertelności', color: '#ffff55', transparent: true, solid: false, breakTime: 0, isItem: true, stackSize: 1 },
     [BlockType.COPPER_GRATE]: { name: 'Miedziana Krata', color: '#b86d52', transparent: false, solid: true, breakTime: 3.0, tool: 'pickaxe' },
 };
 
@@ -826,7 +835,16 @@ export const DEFAULT_HOTBAR: number[] = [
 export const EMPTY_HOTBAR: number[] = [0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /** What a block drops when broken */
+let modBlockDropOverrides = new Map<number, number>();
+
+export function setModBlockDropOverrides(overrides: { blockId: number; itemId: number }[]): void {
+    modBlockDropOverrides = new Map(overrides.map(({ blockId, itemId }) => [blockId, itemId]));
+}
+
 export function getBlockDrop(type: number): number {
+    const modOverride = modBlockDropOverrides.get(type);
+    if (modOverride !== undefined) return modOverride;
+
     switch (type) {
         case BlockType.STONE: return BlockType.COBBLE;
         case BlockType.GRASS: return BlockType.DIRT;

@@ -12,6 +12,11 @@ const DroppedItem: React.FC<{ id: string; type: number; initialPos: [number, num
     const pickedUp = useRef(false);
     const pickupCheckTimer = useRef(0);
     const atlas = getAtlasTexture();
+    const bobPhase = useMemo(() => {
+        let hash = 0;
+        for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+        return (Math.abs(hash) % 628) / 100;
+    }, [id]);
 
     // Generate accurate texture mapping for the small box based on the atlas
     const geometry = useMemo(() => {
@@ -34,10 +39,10 @@ const DroppedItem: React.FC<{ id: string; type: number; initialPos: [number, num
         return geo;
     }, [type]);
 
-    useFrame((_, delta) => {
-        // Spin the mesh for classic Minecraft visual feel
+    useFrame(({ clock }, delta) => {
         if (meshRef.current) {
-            meshRef.current.rotation.y += delta * 1.2;
+            meshRef.current.rotation.y += delta * (0.9 + (type % 5) * 0.1);
+            meshRef.current.position.y = Math.sin(clock.elapsedTime * 2.2 + bobPhase) * 0.035;
         }
 
         pickupCheckTimer.current += delta;

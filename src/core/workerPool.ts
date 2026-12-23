@@ -1,7 +1,13 @@
 import * as Comlink from 'comlink';
 import type { TerrainWorker } from './generation.worker';
+import type { ModBiomeDefinition, ModWasmApiVersion } from '../mods/types';
 
 type WorkerCallback = (data: any) => void;
+interface WasmModConfig {
+    id: string;
+    bytes: Uint8Array;
+    apiVersion: ModWasmApiVersion;
+}
 const TASK_CANCELLED = { cancelled: true } as const;
 const MAX_CONSECUTIVE_GENERATIONS = 2;
 
@@ -13,6 +19,7 @@ export class WorkerPool {
     private workers: Comlink.Remote<TerrainWorker>[] = [];
     private pending: Set<string> = new Set();
     private nextWorkerIdx = 0;
+    private busyWorkers = new Set<number>();
     private ready = false;
     private taskQueue: { id: string; key: string; type: 'gen' | 'mesh'; args: any[]; resolve: WorkerCallback }[] = [];
     private meshWaiters: Map<string, WorkerCallback[]> = new Map();
@@ -21,38 +28,67 @@ export class WorkerPool {
     private poolSize: number;
     private nextMeshTaskId = 0;
     private consecutiveGenerations = 0;
+    private seed = 0;
+    private uvs: Record<string, any> | null = null;
+    private biomeMods: ModBiomeDefinition[] = [];
+    private wasmMods: WasmModConfig[] = [];
+    private fatalError: Error | null = null;
 
     constructor(
         private workerConstructor: new () => Worker,
         poolSize: number = 4,
-        maxConcurrent?: number
+        maxConcurrent?: number,
+        private onFatalError?: (error: Error) => void,
     ) {
         // Safe cap for workers
-        this.poolSize = Math.min(poolSize, 8);
-        this.maxConcurrent = maxConcurrent ?? (this.poolSize * 2);
+        this.poolSize = Math.max(1, Math.min(poolSize, 8));
+        this.maxConcurrent = Math.max(1, Math.min(this.poolSize, maxConcurrent ?? this.poolSize));
     }
 
     /** Initialize pool and seed all workers */
-    init(seed: number): boolean {
+    async init(seed: number, uvs: Record<string, any>, biomeMods: ModBiomeDefinition[], wasmMods: WasmModConfig[]): Promise<boolean> {
         try {
+            this.seed = seed;
+            this.uvs = uvs;
+            this.biomeMods = biomeMods;
+            this.wasmMods = wasmMods;
             for (let i = 0; i < this.poolSize; i++) {
                 const worker = new this.workerConstructor();
                 const proxy = Comlink.wrap<TerrainWorker>(worker);
-
-                // Initialize the worker's RNG
-                proxy.initSeed(seed);
 
                 this.rawWorkers.push(worker);
                 this.workers.push(proxy);
             }
 
+            globalPool = this;
+            let initializationTimeout: ReturnType<typeof setTimeout> | undefined;
+            try {
+                await Promise.race([
+                    Promise.all(this.workers.map(async (worker) => {
+                        await worker.initSeed(seed);
+                        await worker.initTerrainKernel();
+                        await worker.initBiomeMods(biomeMods);
+                        await worker.initWasmMods(wasmMods);
+                        await worker.initUVs(uvs);
+                    })),
+                    new Promise<never>((_, reject) => {
+                        initializationTimeout = setTimeout(
+                            () => reject(new Error('Inicjalizacja workerów przekroczyła limit 15 sekund.')),
+                            15000,
+                        );
+                    }),
+                ]);
+            } finally {
+                if (initializationTimeout !== undefined) clearTimeout(initializationTimeout);
+            }
+
             this.ready = true;
             console.log(`[WorkerPool] ${this.poolSize} workers initialized (maxConcurrent: ${this.maxConcurrent})`);
-            globalPool = this;
+            this.processQueue();
             return true;
         } catch (err) {
             console.warn('[WorkerPool] Failed to create workers:', err);
-            this.ready = false;
+            this.terminate();
             return false;
         }
     }
@@ -60,6 +96,7 @@ export class WorkerPool {
     /** Initialize UVs for all workers */
     async initUVs(uvs: Record<string, any>) {
         if (!this.ready) return;
+        this.uvs = uvs;
         await Promise.all(this.workers.map(w => w.initUVs(uvs)));
         console.log('[WorkerPool] UVs synchronized');
     }
@@ -71,6 +108,10 @@ export class WorkerPool {
     /** Submit a chunk generation task */
     submit(cx: number, cz: number, dimension: string, callback: WorkerCallback): void {
         const id = `gen:${cx},${cz}:${dimension}`;
+        if (this.fatalError) {
+            callback(null);
+            return;
+        }
         if (this.pending.has(id) || this.taskQueue.some((t) => t.id === id)) return;
 
         this.taskQueue.push({ id, key: id, type: 'gen', args: [cx, cz, dimension], resolve: callback });
@@ -143,16 +184,46 @@ export class WorkerPool {
                 continue;
             }
 
+            const workerIdx = this.acquireWorker();
+            if (workerIdx === -1) {
+                this.taskQueue.unshift(task);
+                break;
+            }
+
             this.activeTasks++;
             this.pending.add(task.id);
-            this.dispatch(task);
+            this.dispatch(task, workerIdx);
         }
     }
 
-    private async dispatch(task: { id: string; type: 'gen' | 'mesh'; args: any[]; resolve: WorkerCallback }) {
-        const workerIdx = this.nextWorkerIdx % this.workers.length;
-        this.nextWorkerIdx++;
+    private acquireWorker(): number {
+        for (let offset = 0; offset < this.workers.length; offset++) {
+            const index = (this.nextWorkerIdx + offset) % this.workers.length;
+            if (!this.busyWorkers.has(index)) {
+                this.busyWorkers.add(index);
+                this.nextWorkerIdx = (index + 1) % this.workers.length;
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    private async restartWorker(index: number): Promise<void> {
+        this.rawWorkers[index]?.terminate();
+        const worker = new this.workerConstructor();
+        const proxy = Comlink.wrap<TerrainWorker>(worker);
+        this.rawWorkers[index] = worker;
+        this.workers[index] = proxy;
+        await proxy.initSeed(this.seed);
+        await proxy.initTerrainKernel();
+        await proxy.initBiomeMods(this.biomeMods);
+        await proxy.initWasmMods(this.wasmMods);
+        if (this.uvs) await proxy.initUVs(this.uvs);
+    }
+
+    private async dispatch(task: { id: string; type: 'gen' | 'mesh'; args: any[]; resolve: WorkerCallback }, workerIdx: number) {
         const worker = this.workers[workerIdx];
+        let timedOut = false;
 
         try {
             const workerPromise = task.type === 'gen'
@@ -163,9 +234,16 @@ export class WorkerPool {
             let timeoutId: ReturnType<typeof setTimeout> | undefined;
             try {
                 const timeoutPromise = new Promise<never>((_, reject) => {
-                    timeoutId = setTimeout(() => reject(new Error(`Worker timeout [${task.id}]`)), 60000);
+                    timeoutId = setTimeout(() => {
+                        timedOut = true;
+                        reject(new Error(`Worker timeout [${task.id}]`));
+                    }, this.wasmMods.length > 0 ? 5000 : 60000);
                 });
                 const result = await Promise.race([workerPromise, timeoutPromise]);
+                if (this.fatalError) {
+                    task.resolve(null);
+                    return;
+                }
 
                 if (task.type === 'gen') {
                     task.resolve({ cx: task.args[0], cz: task.args[1], id: task.id, data: result, dimension: task.args[2] });
@@ -178,7 +256,25 @@ export class WorkerPool {
         } catch (e) {
             console.error(`[WorkerPool] Task ${task.id} failed:`, e);
             task.resolve(null);
+            if (timedOut) {
+                if (this.wasmMods.length > 0) {
+                    const error = e instanceof Error ? e : new Error(String(e));
+                    for (const rawWorker of this.rawWorkers) rawWorker.terminate();
+                    this.fatalError = error;
+                    this.ready = false;
+                    this.clearQueue();
+                    this.onFatalError?.(error);
+                } else {
+                    try {
+                        await this.restartWorker(workerIdx);
+                    } catch (restartError) {
+                        this.ready = false;
+                        console.error(`[WorkerPool] Could not restart worker ${workerIdx}:`, restartError);
+                    }
+                }
+            }
         } finally {
+            this.busyWorkers.delete(workerIdx);
             this.activeTasks--;
             this.pending.delete(task.id);
             this.processQueue();
@@ -237,11 +333,16 @@ export class WorkerPool {
         for (const w of this.rawWorkers) w.terminate();
         this.rawWorkers = [];
         this.workers = [];
+        for (const task of this.taskQueue) {
+            if (task.type === 'gen') task.resolve(TASK_CANCELLED);
+            else task.resolve(null);
+        }
         for (const waiters of this.meshWaiters.values()) {
             for (const waiter of waiters) waiter(null);
         }
         this.meshWaiters.clear();
         this.pending.clear();
+        this.busyWorkers.clear();
         this.taskQueue = [];
         this.activeTasks = 0;
         this.ready = false;

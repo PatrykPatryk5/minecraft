@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
-import { attribute, cos, modelPosition, positionGeometry, sin, vec3 } from 'three/tsl';
+import { attribute, cos, modelPosition, positionGeometry, sin, texture, vec3 } from 'three/tsl';
 import { globalTerrainUniforms } from '../core/constants';
 
 const terrainMaterialCache = new WeakMap<THREE.Texture, {
@@ -24,6 +24,10 @@ export function createTerrainMaterial(atlas: THREE.Texture, water = false): Mesh
         roughness: water ? 0.1 : 0.9,
         metalness: water ? 0.1 : 0.05,
     });
+
+    if (!water) {
+        material.emissiveNode = texture(atlas).rgb.mul(globalTerrainUniforms.uAmbientFill);
+    }
 
     const local = positionGeometry;
     const worldX = local.x.add(modelPosition.x);

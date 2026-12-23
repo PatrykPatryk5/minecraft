@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import useGameStore from '../store/gameStore';
 import { getAtlasTexture, getAtlasUV } from '../core/textures';
 import { checkGravityAbove } from '../core/gravityBlocks';
+import { BlockType } from '../core/blockTypes';
 
 const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number, number, number]; velocity?: [number, number, number]; isDebris?: boolean }> = ({ id, type, initialPos, velocity, isDebris }) => {
     const rbRef = useRef<RapierRigidBody>(null);
@@ -93,9 +94,18 @@ const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number
                 const gridY = Math.floor(pos.y);
                 const gridZ = Math.floor(pos.z);
 
-                useGameStore.getState().landFallingBlock(id, [gridX, gridY, gridZ], type);
-                // Force checking for anything that was resting on this block
-                setTimeout(() => checkGravityAbove(gridX, gridY, gridZ), 100);
+                const state = useGameStore.getState();
+                const dimension = state.dimension;
+                const worldSeed = state.worldSeed;
+                const landedAt = state.landFallingBlock(id, [gridX, gridY, gridZ], type);
+                if (landedAt) {
+                    setTimeout(() => {
+                        const current = useGameStore.getState();
+                        if (current.dimension === dimension && current.worldSeed === worldSeed) {
+                            checkGravityAbove(landedAt[0], landedAt[1], landedAt[2]);
+                        }
+                    }, 100);
+                }
             }
         } else {
             // Reset rest timer if it started moving again (bounced)
@@ -116,7 +126,13 @@ const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number
             ccd={true} // continuous collision detection to prevent falling through floor
         >
             <mesh ref={meshRef} geometry={geometry} castShadow receiveShadow scale={isDebris ? 1 : 0.98}>
-                <meshStandardMaterial map={atlas} transparent alphaTest={0.1} />
+                <meshStandardMaterial
+                    map={atlas}
+                    transparent
+                    alphaTest={0.1}
+                    metalness={type === BlockType.ANVIL ? 0.42 : 0}
+                    roughness={type === BlockType.ANVIL ? 0.46 : 0.88}
+                />
             </mesh>
         </RigidBody>
     );
@@ -124,9 +140,10 @@ const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number
 
 const FallingBlocksManager: React.FC = () => {
     const blocks = useGameStore((s) => s.fallingBlocks);
+    const dimension = useGameStore((s) => s.dimension);
     return (
         <>
-            {blocks.map((b) => (
+            {blocks.filter((b) => (b.dimension ?? 'overworld') === dimension).map((b) => (
                 <FallingBlockNode key={b.id} id={b.id} type={b.type} initialPos={b.pos} velocity={b.velocity} isDebris={b.isDebris} />
             ))}
         </>

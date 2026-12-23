@@ -31,6 +31,7 @@ import {
 import useGameStore, { Dimension } from '../store/gameStore';
 import { BLOCK_DATA, BlockType } from '../core/blockTypes';
 import { playSound } from '../audio/sounds';
+import { getMultiplayerModInfo, hasCompatibleModSet } from '../mods/registry';
 
 function isValidNetworkPosition(pos: unknown): pos is [number, number, number] {
     return Array.isArray(pos) && pos.length === 3 && pos.every(Number.isFinite) &&
@@ -129,6 +130,12 @@ export class ConnectionManager {
 
     /** Start as Host */
     async hostGame(playerName: string, isPublic: boolean = true, password: string = '', isOnline: boolean = false, isLegacy: boolean = false, preserveBlockJournal: boolean = false): Promise<string> {
+        const localMods = getMultiplayerModInfo();
+        const hostSettings = useGameStore.getState().settings;
+        if (localMods.length > 0 &&
+            (!hostSettings.allowModdedMultiplayer || localMods.some((mod) => !mod.multiplayerCompatible))) {
+            throw new Error('Włącz obsługę modów multiplayer w ustawieniach hosta i wyłącz mody singleplayer-only.');
+        }
         const { default: PeerConstructor } = await import('peerjs');
         if (!preserveBlockJournal) this.blockJournal.clear();
         this.disconnect();
@@ -185,6 +192,14 @@ export class ConnectionManager {
 
                         // Online Mode Check (Host side)
                         const { token, uuid, name } = packet.payload;
+                        const remoteMods = packet.payload.mods ?? [];
+                        const hostMods = getMultiplayerModInfo();
+                        if ((hostMods.length > 0 || remoteMods.length > 0) &&
+                            (!useGameStore.getState().settings.allowModdedMultiplayer || !hasCompatibleModSet(remoteMods))) {
+                            conn.send(encodePacket({ type: 'error', payload: { message: 'Wymagany jest zgodny zestaw modów, a host musi zezwolić na mody multiplayer.' } }));
+                            setTimeout(() => conn.close(), 100);
+                            return;
+                        }
 
                         if (isOnline) {
                             try {
@@ -246,6 +261,10 @@ export class ConnectionManager {
 
     /** Connect to a Host */
     async joinGame(hostId: string, playerName: string, password: string = ''): Promise<void> {
+        const localMods = getMultiplayerModInfo();
+        if (localMods.some((mod) => !mod.multiplayerCompatible)) {
+            throw new Error('Aktywne mody singleplayer-only uniemożliwiają dołączenie do multiplayera.');
+        }
         this.blockJournal.clear();
         this.disconnect();
 
@@ -259,6 +278,9 @@ export class ConnectionManager {
 
         // Check if hostId is a WebSocket URL (dedicated server)
         if (targetUrl.startsWith('ws://') || targetUrl.startsWith('wss://')) {
+            if (localMods.length > 0) {
+                throw new Error('Dedykowany serwer relay obsługuje obecnie tylko vanilla. Użyj hosta P2P z tym samym zestawem modów.');
+            }
             console.log(`[MP] Connecting to Dedicated Server: ${targetUrl}`);
             return this.joinWebSocket(targetUrl, playerName, password);
         }
@@ -323,7 +345,8 @@ export class ConnectionManager {
                             dimension: useGameStore.getState().dimension,
                             pos: useGameStore.getState().playerPos,
                             rot: useGameStore.getState().playerRot,
-                            isUnderwater: useGameStore.getState().isUnderwater
+                            isUnderwater: useGameStore.getState().isUnderwater,
+                            mods: getMultiplayerModInfo(),
                         }
                     } as any));
                 });
@@ -370,6 +393,13 @@ export class ConnectionManager {
 
     private async joinWebSocket(url: string, playerName: string, password: string): Promise<void> {
         return new Promise((resolve, reject) => {
+            this.role = 'client';
+            this.status = 'connecting';
+            this.joinResolve = resolve;
+            this.joinReject = (error) => {
+                this.disconnect();
+                reject(error);
+            };
             const timeout = setTimeout(() => {
                 if (this.ws?.readyState !== 1) {
                     this.ws?.close();
@@ -403,7 +433,8 @@ export class ConnectionManager {
                         dimension: useGameStore.getState().dimension,
                         pos: useGameStore.getState().playerPos,
                         rot: useGameStore.getState().playerRot,
-                        isUnderwater: useGameStore.getState().isUnderwater
+                        isUnderwater: useGameStore.getState().isUnderwater,
+                        mods: getMultiplayerModInfo(),
                     }
                 }));
                 // resolve/multiplayer state moved to welcome handler
@@ -731,6 +762,10 @@ export class ConnectionManager {
         switch (packet.type) {
             case 'welcome': {
                 const { playerId, nid, players, worldSeed, time, weather, weatherIntensity, dimension } = packet.payload;
+                if (!hasCompatibleModSet(packet.payload.mods ?? [])) {
+                    this.joinReject?.(new Error('Zestaw modów serwera nie pasuje do zainstalowanych modów.'));
+                    break;
+                }
                 this.ownId = playerId;
                 this.ownNid = nid || 0;
                 console.log(`[MP] Welcome! My ID: ${playerId} (Nid: ${nid})`);
@@ -773,6 +808,13 @@ export class ConnectionManager {
 
             case 'join': {
                 if (this.role === 'host' && senderId) {
+                    const remoteMods = (packet.payload as { mods?: unknown }).mods ?? [];
+                    const localMods = getMultiplayerModInfo();
+                    if ((localMods.length > 0 || (Array.isArray(remoteMods) && remoteMods.length > 0)) &&
+                        (!store.settings.allowModdedMultiplayer || !hasCompatibleModSet(remoteMods))) {
+                        this.sendToPlayer(senderId, { type: 'error', payload: { message: 'Wymagany jest zgodny zestaw modów, a host musi zezwolić na mody multiplayer.' } });
+                        break;
+                    }
                     if (!store.connectedPlayers[senderId] && Object.keys(store.connectedPlayers).length >= MAX_PLAYERS) {
                         this.sendToPlayer(senderId, { type: 'error', payload: { message: 'Serwer jest pełny.' } });
                         break;
@@ -791,6 +833,7 @@ export class ConnectionManager {
                             nid: nid,
                             worldSeed: store.worldSeed,
                             dimension: store.dimension,
+                            mods: getMultiplayerModInfo(),
                             players: [
                                 { id: 'host', name: store.playerName, pos: store.playerPos, rot: store.playerRot, dimension: store.dimension, isUnderwater: store.isUnderwater, health: store.health, nid: 0 },
                                 ...Object.entries(store.connectedPlayers).map(([id, p]) => ({ id, ...p } as any))
@@ -1217,7 +1260,8 @@ export class ConnectionManager {
                 dimension: state.dimension,
                 pos: state.playerPos,
                 rot: state.playerRot,
-                isUnderwater: state.isUnderwater
+                isUnderwater: state.isUnderwater,
+                mods: getMultiplayerModInfo(),
             }
         });
     }

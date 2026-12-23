@@ -26,7 +26,11 @@ function solidInWorld(s: WorldState, x: number, y: number, z: number): boolean {
 }
 
 function dangerInWorld(s: WorldState, x: number, y: number, z: number): boolean {
-    return s.getBlock(x, y, z) === BlockType.LAVA;
+    const block = s.getBlock(x, y, z);
+    return block === BlockType.LAVA ||
+        block === BlockType.FIRE ||
+        block === BlockType.MAGMA_BLOCK ||
+        block === BlockType.CAMPFIRE;
 }
 
 export function isSolid(x: number, y: number, z: number): boolean {
@@ -68,9 +72,15 @@ export function getNextStep(
         const [vx, vz] = DIRECTIONS[i];
         const dx = bx + vx - tx, dz = bz + vz - tz;
         directionScores[i] = dx * dx + dz * dz;
-        directionOrder[i] = i;
     }
-    directionOrder.sort((a, b) => directionScores[a] - directionScores[b]);
+    for (let i = 0; i < DIRECTIONS.length; i++) {
+        let insertion = i;
+        while (insertion > 0 && directionScores[directionOrder[insertion - 1]] > directionScores[i]) {
+            directionOrder[insertion] = directionOrder[insertion - 1];
+            insertion--;
+        }
+        directionOrder[insertion] = i;
+    }
 
     for (const directionIndex of directionOrder) {
         const [vx, vz] = DIRECTIONS[directionIndex];
@@ -82,15 +92,18 @@ export function getNextStep(
         if (vx !== 0 && vz !== 0) {
             const blockedX = solidInWorld(s, bx + vx, by, bz) || solidInWorld(s, bx + vx, by + 1, bz);
             const blockedZ = solidInWorld(s, bx, by, bz + vz) || solidInWorld(s, bx, by + 1, bz + vz);
-            const dangerousX = dangerInWorld(s, bx + vx, by, bz) || dangerInWorld(s, bx + vx, by - 1, bz);
-            const dangerousZ = dangerInWorld(s, bx, by, bz + vz) || dangerInWorld(s, bx, by - 1, bz + vz);
+            const dangerousX = dangerInWorld(s, bx + vx, by + 1, bz) ||
+                dangerInWorld(s, bx + vx, by, bz) || dangerInWorld(s, bx + vx, by - 1, bz);
+            const dangerousZ = dangerInWorld(s, bx, by + 1, bz + vz) ||
+                dangerInWorld(s, bx, by, bz + vz) || dangerInWorld(s, bx, by - 1, bz + vz);
             if (blockedX || blockedZ || dangerousX || dangerousZ) continue;
         }
 
         // 1. Check flat walk
         const blockedForward = solidInWorld(s, nx, by, nz) || solidInWorld(s, nx, by + 1, nz);
         const groundBelow = solidInWorld(s, nx, by - 1, nz);
-        const flatDanger = dangerInWorld(s, nx, by, nz) || dangerInWorld(s, nx, by - 1, nz);
+        const flatDanger = dangerInWorld(s, nx, by + 1, nz) ||
+            dangerInWorld(s, nx, by, nz) || dangerInWorld(s, nx, by - 1, nz);
 
         if (!blockedForward && groundBelow && !flatDanger) {
             return { x: nx + 0.5, y: by, z: nz + 0.5, jump: false };
@@ -103,7 +116,8 @@ export function getNextStep(
             const headroomNext = !solidInWorld(s, nx, by + 1, nz) && !solidInWorld(s, nx, by + 2, nz);
             const stepUpSolid = solidInWorld(s, nx, by, nz);
 
-            if (headroomStart && headroomNext && stepUpSolid && !dangerInWorld(s, nx, by + 1, nz)) {
+            if (headroomStart && headroomNext && stepUpSolid &&
+                !dangerInWorld(s, nx, by + 1, nz) && !dangerInWorld(s, nx, by, nz)) {
                 return { x: nx + 0.5, y: by + 1, z: nz + 0.5, jump: true };
             }
         }

@@ -1,11 +1,34 @@
 import * as Comlink from 'comlink';
-import { generateChunk, initSeed, CHUNK_SIZE, MAX_HEIGHT, blockIndex } from './terrainGen';
+import { generateChunk, initSeed, getCurrentSeed, setModBiomeDefinitions, setModBiomeNoiseKernel, CHUNK_SIZE, MAX_HEIGHT, blockIndex } from './terrainGen';
 import { generateEndChunk, generateNetherChunk } from './dimensionGen';
 import { FACES, isTransparent, getAtlasUV, initWorkerUVs, AtlasUV } from './meshingUtils';
 import { BLOCK_DATA, BlockType } from './blockTypes';
+import type { ModBiomeDefinition, ModWasmApiVersion } from '../mods/types';
+import { validateModWasmInstance, validateModWasmModule } from '../mods/wasmApi';
+import { initializeTerrainKernel } from './terrainKernel';
+
+interface WasmModConfig {
+    id: string;
+    bytes: Uint8Array;
+    apiVersion: ModWasmApiVersion;
+}
+
+interface WasmModHook {
+    id: string;
+    chunkHeightOffset: (cx: number, cz: number, seed: number) => number;
+    surfaceBlockOverride?: (x: number, z: number, biomeId: number, blockId: number) => number;
+    oreBlockOverride?: (x: number, y: number, z: number, blockId: number) => number;
+    treeDensityOffset?: (x: number, z: number, biomeId: number) => number;
+}
 
 export class TerrainWorker {
     private padded: Uint16Array = new Uint16Array(18 * 270 * 18); // Slightly larger for safety
+    private wasmHooks: WasmModHook[] = [];
+
+    async initTerrainKernel() {
+        const kernel = await initializeTerrainKernel();
+        setModBiomeNoiseKernel(kernel.modBiomeNoise);
+    }
 
     initSeed(seed: number) {
         initSeed(seed);
@@ -15,6 +38,38 @@ export class TerrainWorker {
         initWorkerUVs(uvs);
     }
 
+    initBiomeMods(definitions: ModBiomeDefinition[]) {
+        setModBiomeDefinitions(definitions);
+    }
+
+    async initWasmMods(mods: WasmModConfig[]) {
+        const hooks: WasmModHook[] = [];
+        for (const mod of mods) {
+            const module = await WebAssembly.compile(mod.bytes);
+            validateModWasmModule(module, mod.apiVersion);
+            const instance = await WebAssembly.instantiate(module, {});
+            validateModWasmInstance(instance, mod.apiVersion);
+            const chunkHeightOffset = instance.exports.chunk_height_offset;
+            const surfaceBlockOverride = instance.exports.surface_block_override;
+            const oreBlockOverride = instance.exports.ore_block_override;
+            const treeDensityOffset = instance.exports.tree_density_offset;
+            hooks.push({
+                id: mod.id,
+                chunkHeightOffset: chunkHeightOffset as WasmModHook['chunkHeightOffset'],
+                ...(typeof surfaceBlockOverride === 'function'
+                    ? { surfaceBlockOverride: surfaceBlockOverride as WasmModHook['surfaceBlockOverride'] }
+                    : {}),
+                ...(typeof oreBlockOverride === 'function'
+                    ? { oreBlockOverride: oreBlockOverride as WasmModHook['oreBlockOverride'] }
+                    : {}),
+                ...(typeof treeDensityOffset === 'function'
+                    ? { treeDensityOffset: treeDensityOffset as WasmModHook['treeDensityOffset'] }
+                    : {}),
+            });
+        }
+        this.wasmHooks = hooks;
+    }
+
     generate(cx: number, cz: number, dimension: string) {
         let data: Uint16Array;
         if (dimension === 'end') {
@@ -22,7 +77,62 @@ export class TerrainWorker {
         } else if (dimension === 'nether') {
             data = generateNetherChunk(cx, cz);
         } else {
-            data = generateChunk(cx, cz);
+            let heightOffset = 0;
+            for (const hook of this.wasmHooks) {
+                const offset = hook.chunkHeightOffset(cx, cz, getCurrentSeed());
+                if (!Number.isInteger(offset) || offset < -8 || offset > 8) {
+                    throw new Error(`Mod WASM "${hook.id}" zwrócił height offset spoza zakresu -8–8.`);
+                }
+                heightOffset += offset;
+                if (heightOffset < -8 || heightOffset > 8) {
+                    throw new Error('Łączny height offset modów WASM musi należeć do zakresu -8–8.');
+                }
+            }
+            const hasSurfaceHooks = this.wasmHooks.some((hook) => hook.surfaceBlockOverride);
+            const hasOreHooks = this.wasmHooks.some((hook) => hook.oreBlockOverride);
+            const hasTreeDensityHooks = this.wasmHooks.some((hook) => hook.treeDensityOffset);
+            data = generateChunk(cx, cz, heightOffset, hasSurfaceHooks
+                ? (x, z, biomeId, originalBlockId) => {
+                    let blockId = originalBlockId;
+                    for (const hook of this.wasmHooks) {
+                        if (!hook.surfaceBlockOverride) continue;
+                        const result = hook.surfaceBlockOverride(x, z, biomeId, blockId);
+                        if (result === 0) continue;
+                        if (!Number.isInteger(result) || !BLOCK_DATA[result]?.solid || BLOCK_DATA[result]?.isItem) {
+                            throw new Error(`Mod WASM "${hook.id}" zwrócił nieprawidłowy blok powierzchni.`);
+                        }
+                        blockId = result;
+                    }
+                    return blockId;
+                }
+                : undefined, hasOreHooks
+                ? (x, y, z, originalBlockId) => {
+                    let blockId = originalBlockId;
+                    for (const hook of this.wasmHooks) {
+                        if (!hook.oreBlockOverride) continue;
+                        const result = hook.oreBlockOverride(x, y, z, blockId);
+                        if (result === 0) continue;
+                        if (!Number.isInteger(result) || !BLOCK_DATA[result]?.solid || BLOCK_DATA[result]?.isItem) {
+                            throw new Error(`Mod WASM "${hook.id}" zwrócił nieprawidłowy blok rudy.`);
+                        }
+                        blockId = result;
+                    }
+                    return blockId;
+                }
+                : undefined, hasTreeDensityHooks
+                ? (x, z, biomeId) => {
+                    let offset = 0;
+                    for (const hook of this.wasmHooks) {
+                        if (!hook.treeDensityOffset) continue;
+                        const result = hook.treeDensityOffset(x, z, biomeId);
+                        if (!Number.isInteger(result) || result < -25 || result > 25) {
+                            throw new Error(`Mod WASM "${hook.id}" zwrócił tree density offset spoza zakresu -25–25.`);
+                        }
+                        offset += result;
+                    }
+                    return Math.max(-100, Math.min(100, offset));
+                }
+                : undefined);
         }
 
         return Comlink.transfer(data, [data.buffer]);
@@ -151,7 +261,7 @@ export class TerrainWorker {
                         if (!visible) continue;
 
                         // Fast skip for foliage at distance
-                        if (lod === 2 && (bt === BlockType.TALL_GRASS || bt === BlockType.FLOWER_RED || bt === BlockType.FLOWER_YELLOW)) continue;
+                        if (lod >= 2 && (bt === BlockType.TALL_GRASS || bt === BlockType.FLOWER_RED || bt === BlockType.FLOWER_YELLOW)) continue;
 
                         const atlasUV = getAtlasUV(bt, face.name);
                         const baseIdx = isLiquidBlock ? waterIdx : solidIdx;
@@ -207,7 +317,7 @@ export class TerrainWorker {
                             target.normals.push(face.dir[0], face.dir[1], face.dir[2]);
                             target.uvs.push(atlasUV.u + face.uv[i][0] * atlasUV.su, atlasUV.v + face.uv[i][1] * atlasUV.sv);
 
-                            const ao = (lod <= 1 && !isLiquidBlock) ? (1.0 - cornerAO[i] * 0.2) : 1.0;
+                            const ao = (lod <= 1 && !isLiquidBlock) ? (1.0 - cornerAO[i] * 0.16) : 1.0;
                             const directionalShade = isLightSource ? 1 : isLiquidBlock
                                 ? (face.dir[1] > 0 ? 1 : face.dir[1] < 0 ? 0.6 : Math.abs(face.dir[2]) > 0.5 ? 0.85 : 0.75)
                                 : (face.dir[1] > 0 ? 1.05 : face.dir[1] < 0 ? 0.85 : Math.abs(face.dir[2]) > 0.5 ? 0.95 : 0.9);

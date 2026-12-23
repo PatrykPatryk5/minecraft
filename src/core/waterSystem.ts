@@ -1,5 +1,5 @@
 /**
- * Water System — Simple BFS-based water spreading
+ * Water System — Incremental BFS-based water spreading
  *
  * When water is placed or an adjacent block is removed, water flows
  * outward up to 7 blocks from the source, and downward indefinitely.
@@ -8,12 +8,13 @@
 
 import useGameStore, { chunkKey } from '../store/gameStore';
 import { BlockType, BLOCK_DATA } from './blockTypes';
-import { blockIndex } from './terrainGen';
+import { blockIndex, CHUNK_SIZE } from './terrainGen';
 import { playSound } from '../audio/sounds';
 
 const MAX_SPREAD = 7;
 const SPREAD_DELAY = 100; // ms between spread ticks
 const MAX_WATER_BATCH = 64;
+const MAX_SPREAD_NODES_PER_JOB_SLICE = 64;
 
 interface SpreadEntry {
     x: number;
@@ -31,16 +32,33 @@ interface ScheduledWater {
     dueAt: number;
 }
 
+interface WaterSpreadJob {
+    key: string;
+    dimension: string;
+    worldSeed: number;
+    queue: SpreadEntry[];
+    queueIndex: number;
+    visited: Set<string>;
+}
+
 const scheduledWater = new Map<string, ScheduledWater>();
 const pendingFillChecks = new Set<string>();
+const spreadJobs = new Map<string, WaterSpreadJob>();
+const spreadJobQueue: WaterSpreadJob[] = [];
+const SPREAD_NODES_PER_SLICE = 512;
 let waterFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let waterFlushDueAt = Infinity;
+let spreadJobTimer: ReturnType<typeof setTimeout> | null = null;
 
 function scheduleWaterFlush(dueAt: number): void {
     if (waterFlushTimer && dueAt >= waterFlushDueAt) return;
     if (waterFlushTimer) clearTimeout(waterFlushTimer);
     waterFlushDueAt = dueAt;
     waterFlushTimer = setTimeout(flushScheduledWater, Math.max(0, dueAt - performance.now()));
+}
+
+function isChunkLoaded(state: ReturnType<typeof useGameStore.getState>, x: number, z: number): boolean {
+    return !!state.chunks[chunkKey(Math.floor(x / CHUNK_SIZE), Math.floor(z / CHUNK_SIZE))];
 }
 
 function flushScheduledWater(): void {
@@ -63,7 +81,8 @@ function flushScheduledWater(): void {
         const state = useGameStore.getState();
         const blocks = ready
             .filter(({ x, y, z, dimension, worldSeed }) =>
-                dimension === state.dimension && worldSeed === state.worldSeed && canWaterReplace(state.getBlock(x, y, z)))
+                dimension === state.dimension && worldSeed === state.worldSeed &&
+                isChunkLoaded(state, x, z) && canWaterReplace(state.getBlock(x, y, z)))
             .map(({ x, y, z }) => ({ x, y, z, typeId: BlockType.WATER }));
         if (blocks.length > 0) state.addBlocks(blocks, false, true);
     }
@@ -71,6 +90,75 @@ function flushScheduledWater(): void {
     if (scheduledWater.size > 0) {
         scheduleWaterFlush(nextDueAt === Infinity ? performance.now() : nextDueAt);
     }
+}
+
+function scheduleSpreadJob(): void {
+    if (spreadJobTimer) return;
+    spreadJobTimer = setTimeout(processSpreadJobs, 0);
+}
+
+function processSpreadJobs(): void {
+    spreadJobTimer = null;
+    const state = useGameStore.getState();
+    let remaining = SPREAD_NODES_PER_SLICE;
+    let jobNodesProcessed = 0;
+
+    while (remaining > 0 && spreadJobQueue.length > 0) {
+        const job = spreadJobQueue[0];
+
+        if (state.dimension !== job.dimension || state.worldSeed !== job.worldSeed ||
+            job.queueIndex >= job.queue.length) {
+            remaining--;
+            spreadJobs.delete(job.key);
+            spreadJobQueue.shift();
+            jobNodesProcessed = 0;
+            continue;
+        }
+
+        const { x, y, z, distance } = job.queue[job.queueIndex++];
+        remaining--;
+        jobNodesProcessed++;
+
+        if (distance > MAX_SPREAD) continue;
+
+        const belowType = state.getBlock(x, y - 1, z);
+        if (y > 0 && isChunkLoaded(state, x, z) && canWaterReplace(belowType)) {
+            const key = `${x},${y - 1},${z}`;
+            if (!job.visited.has(key)) {
+                job.visited.add(key);
+                schedulePlace(x, y - 1, z, 0, job.dimension, job.worldSeed);
+                job.queue.push({ x, y: y - 1, z, distance: 0 });
+            }
+        }
+
+        if (distance < MAX_SPREAD) {
+            const neighbors = [
+                [x + 1, y, z],
+                [x - 1, y, z],
+                [x, y, z + 1],
+                [x, y, z - 1],
+            ];
+
+            for (const [nx, ny, nz] of neighbors) {
+                const key = `${nx},${ny},${nz}`;
+                if (job.visited.has(key)) continue;
+
+                if (isChunkLoaded(state, nx, nz) && canWaterReplace(state.getBlock(nx, ny, nz))) {
+                    job.visited.add(key);
+                    schedulePlace(nx, ny, nz, (distance + 1) * SPREAD_DELAY, job.dimension, job.worldSeed);
+                    job.queue.push({ x: nx, y: ny, z: nz, distance: distance + 1 });
+                }
+            }
+        }
+
+        if (jobNodesProcessed >= MAX_SPREAD_NODES_PER_JOB_SLICE && spreadJobQueue.length > 1) {
+            spreadJobQueue.shift();
+            spreadJobQueue.push(job);
+            jobNodesProcessed = 0;
+        }
+    }
+
+    if (spreadJobQueue.length > 0) scheduleSpreadJob();
 }
 
 /**
@@ -85,50 +173,20 @@ export function spreadWater(sx: number, sy: number, sz: number): void {
     // Only spread from water source blocks
     if (s.getBlock(sx, sy, sz) !== BlockType.WATER) return;
 
-    const queue: SpreadEntry[] = [{ x: sx, y: sy, z: sz, distance: 0 }];
-    const visited = new Set<string>();
-    visited.add(`${sx},${sy},${sz}`);
+    const key = `${dimension}|${worldSeed}|${sx},${sy},${sz}`;
+    if (spreadJobs.has(key)) return;
 
-    let queueIndex = 0;
-    while (queueIndex < queue.length) {
-        const current = queue[queueIndex++];
-        const { x, y, z, distance } = current;
-
-        if (distance > MAX_SPREAD) continue;
-
-        // Try to flow downward first (infinite distance down)
-        const belowType = s.getBlock(x, y - 1, z);
-        if (y > 0 && canWaterReplace(belowType)) {
-            const key = `${x},${y - 1},${z}`;
-            if (!visited.has(key)) {
-                visited.add(key);
-                schedulePlace(x, y - 1, z, 0, dimension, worldSeed);
-                queue.push({ x, y: y - 1, z, distance: 0 }); // Reset distance when flowing down
-            }
-        }
-
-        // Flow horizontal (limited by MAX_SPREAD)
-        if (distance < MAX_SPREAD) {
-            const neighbors = [
-                [x + 1, y, z],
-                [x - 1, y, z],
-                [x, y, z + 1],
-                [x, y, z - 1],
-            ];
-
-            for (const [nx, ny, nz] of neighbors) {
-                const key = `${nx},${ny},${nz}`;
-                if (visited.has(key)) continue;
-
-                const type = s.getBlock(nx, ny, nz);
-                if (canWaterReplace(type)) {
-                    visited.add(key);
-                    schedulePlace(nx, ny, nz, (distance + 1) * SPREAD_DELAY, dimension, worldSeed);
-                    queue.push({ x: nx, y: ny, z: nz, distance: distance + 1 });
-                }
-            }
-        }
-    }
+    const job: WaterSpreadJob = {
+        key,
+        dimension,
+        worldSeed,
+        queue: [{ x: sx, y: sy, z: sz, distance: 0 }],
+        queueIndex: 0,
+        visited: new Set([`${sx},${sy},${sz}`])
+    };
+    spreadJobs.set(key, job);
+    spreadJobQueue.push(job);
+    scheduleSpreadJob();
 }
 
 /**
@@ -136,6 +194,7 @@ export function spreadWater(sx: number, sy: number, sz: number): void {
  */
 export function checkWaterFill(x: number, y: number, z: number): void {
     const s = useGameStore.getState();
+    if (!isChunkLoaded(s, x, z)) return;
     const dimension = s.dimension;
     const worldSeed = s.worldSeed;
     const key = `${dimension}|${worldSeed}|${x},${y},${z}`;
@@ -157,7 +216,9 @@ export function checkWaterFill(x: number, y: number, z: number): void {
                 const state = useGameStore.getState();
                 if (state.dimension !== dimension || state.worldSeed !== worldSeed) return;
                 const current = state.getBlock(x, y, z);
-                if (canWaterReplace(current)) {
+                const stillAdjacentToWater = neighbors.some(([checkX, checkY, checkZ]) =>
+                    state.getBlock(checkX, checkY, checkZ) === BlockType.WATER);
+                if (isChunkLoaded(state, x, z) && stillAdjacentToWater && canWaterReplace(current)) {
                     state.addBlock(x, y, z, BlockType.WATER);
                     // Continue spreading from this new water block
                     spreadWater(x, y, z);
@@ -339,6 +400,7 @@ export function placeSponge(x: number, y: number, z: number): void {
 }
 
 function schedulePlace(x: number, y: number, z: number, delay: number, dimension: string, worldSeed: number): void {
+    if (y < 0 || y >= 256) return;
     const key = `${dimension}|${worldSeed}|${x},${y},${z}`;
     const dueAt = performance.now() + Math.max(0, delay);
     const existing = scheduledWater.get(key);

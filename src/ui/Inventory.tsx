@@ -43,7 +43,7 @@ const Inventory: React.FC = () => {
     // E key toggle
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.code !== 'KeyE' || screen !== 'playing') return;
+            if (e.code !== useGameStore.getState().settings.keybinds.inventory || screen !== 'playing') return;
             if (document.activeElement?.tagName === 'INPUT') return;
 
             const s = useGameStore.getState();
@@ -98,6 +98,7 @@ const Inventory: React.FC = () => {
     const craftItem2x2 = () => {
         if (!craftResult) return;
         playSound('craft');
+        const maxStack = BLOCK_DATA[craftResult.result]?.stackSize ?? 64;
 
         // Consume ingredients
         const newGrid = [...invCraftGrid];
@@ -114,7 +115,7 @@ const Inventory: React.FC = () => {
         const s = useGameStore.getState();
         if (!s.cursorItem) {
             s.setCursorItem({ id: craftResult.result, count: craftResult.count });
-        } else if (s.cursorItem.id === craftResult.result && s.cursorItem.count + craftResult.count <= 64) {
+        } else if (s.cursorItem.id === craftResult.result && s.cursorItem.count + craftResult.count <= maxStack) {
             s.setCursorItem({ ...s.cursorItem, count: s.cursorItem.count + craftResult.count });
         } else {
             s.addItem(craftResult.result, craftResult.count);
@@ -128,6 +129,7 @@ const Inventory: React.FC = () => {
         const slot = newGrid[index];
 
         if (cursorItem) {
+            const maxStack = BLOCK_DATA[cursorItem.id]?.stackSize ?? 64;
             // Place 1 item from cursor
             if (slot.id === 0) {
                 newGrid[index] = { id: cursorItem.id, count: 1, durability: cursorItem.durability };
@@ -136,7 +138,7 @@ const Inventory: React.FC = () => {
                     const newCursor = { ...cursorItem, count: cursorItem.count - 1 };
                     setCursorItem(newCursor.count > 0 ? newCursor : null);
                 }
-            } else if (slot.id === cursorItem.id && slot.count < 64) {
+            } else if (slot.id === cursorItem.id && slot.count < maxStack) {
                 // Add 1 to stack
                 newGrid[index] = { ...slot, count: slot.count + 1 };
                 setInvCraftGrid(newGrid);
@@ -223,12 +225,20 @@ const Inventory: React.FC = () => {
 
         if (cursorItem) {
             const old = newArr[index];
-            if (old.id === cursorItem.id && old.count < 64) {
-                const add = Math.min(cursorItem.count, 64 - old.count);
+            const maxStack = BLOCK_DATA[cursorItem.id]?.stackSize ?? 64;
+            if (old.id === cursorItem.id) {
+                const add = Math.min(cursorItem.count, Math.max(0, maxStack - old.count));
+                if (add === 0) return;
                 newArr[index].count += add;
                 const remaining = cursorItem.count - add;
                 setArr(newArr);
                 setCursorItem(remaining > 0 ? { id: cursorItem.id, count: remaining } : null);
+            } else if (old.id === 0) {
+                const moved = Math.min(cursorItem.count, maxStack);
+                newArr[index] = { ...cursorItem, count: moved };
+                const remaining = cursorItem.count - moved;
+                setArr(newArr);
+                setCursorItem(remaining > 0 ? { ...cursorItem, count: remaining } : null);
             } else {
                 newArr[index] = cursorItem;
                 setArr(newArr);
@@ -253,9 +263,12 @@ const Inventory: React.FC = () => {
                 (type === 'boots' && info?.name.toLowerCase().includes('buty'));
 
             if (isMatch) {
-                const newArmor = { ...armor, [type]: cursorItem };
+                if (current.id && cursorItem.count > 1) return;
+                const newArmor = { ...armor, [type]: { ...cursorItem, count: 1 } };
                 setArmor(newArmor);
-                setCursorItem(current.id ? current : null);
+                setCursorItem(cursorItem.count > 1
+                    ? { ...cursorItem, count: cursorItem.count - 1 }
+                    : current.id ? current : null);
             }
         } else if (current.id) {
             setCursorItem({ ...current });
@@ -265,7 +278,7 @@ const Inventory: React.FC = () => {
 
     const handlePaletteClick = (blockId: number) => {
         playSound('click');
-        setCursorItem({ id: blockId, count: 64 });
+        setCursorItem({ id: blockId, count: BLOCK_DATA[blockId]?.stackSize ?? 64 });
     };
 
     const renderSlot = (slot: InventorySlot, onClick: () => void, selected = false) => {

@@ -93,7 +93,7 @@ const MOB_MODELS: Record<string, MobModel> = {
     blaze: {
         head: { size: [0.4, 0.4, 0.4], color: '#e8a21c', yOff: 1.35 },
         body: { size: [0.34, 0.55, 0.34], color: '#b64b16', yOff: 0.82 },
-        legs: { size: [0.1, 0.42, 0.1], count: 4, spacing: 0.25, color: '#f4c348', yOff: 0.0 },
+        legs: { size: [0.1, 0.42, 0.1], count: 0, spacing: 0.25, color: '#f4c348', yOff: 0.0 },
         arms: { size: [0.12, 0.48, 0.12], color: '#f4c348', yOff: 0.82 },
         faceColor: '#ffe58a',
     },
@@ -345,18 +345,25 @@ function getMat(color: string, emissive?: boolean): THREE.MeshStandardMaterial {
 
 const MobRenderer: React.FC = () => {
     const groupRef = useRef<THREE.Group>(null);
-    const visualSignature = useGameStore((s) => s.mobs.map((mob: any) => {
-        const maxHealth = Math.max(1, mob.maxHealth ?? 20);
-        const healthStep = Math.ceil(Math.max(0, mob.health ?? maxHealth) / maxHealth * 20);
-        const dx = s.playerPos[0] - mob.pos[0];
-        const dy = s.playerPos[1] - mob.pos[1];
-        const dz = s.playerPos[2] - mob.pos[2];
-        const detailLod = dx * dx + dy * dy + dz * dz <= 24 * 24 ? 0 : 1;
-        return `${mob.id}:${mob.type}:${healthStep}:${detailLod}`;
-    }).join('|'));
+    const visualSignature = useGameStore((s) => {
+        const visibleMobs = s.mobs.filter((mob: any) => (mob.dimension ?? 'overworld') === s.dimension);
+        const signature = visibleMobs.map((mob: any) => {
+            const maxHealth = Math.max(1, mob.maxHealth ?? 20);
+            const healthStep = Math.ceil(Math.max(0, mob.health ?? maxHealth) / maxHealth * 20);
+            const dx = s.playerPos[0] - mob.pos[0];
+            const dy = s.playerPos[1] - mob.pos[1];
+            const dz = s.playerPos[2] - mob.pos[2];
+            const detailLod = dx * dx + dy * dy + dz * dz <= 24 * 24 ? 0 : 1;
+            return `${mob.id}:${mob.type}:${healthStep}:${detailLod}`;
+        }).join('|');
+        return `${s.dimension}|${signature}`;
+    });
     const visualSnapshot = useMemo(() => {
         const state = useGameStore.getState();
-        return { mobs: state.mobs, playerPos: state.playerPos };
+        return {
+            mobs: state.mobs.filter((mob: any) => (mob.dimension ?? 'overworld') === state.dimension),
+            playerPos: state.playerPos,
+        };
     }, [visualSignature]);
     const { mobs, playerPos } = visualSnapshot;
     const simulationAccumulator = useRef(0);
@@ -393,7 +400,7 @@ const MobRenderer: React.FC = () => {
         skinCache.clear();
     }, []);
 
-    useFrame((_, delta) => {
+    useFrame(({ clock }, delta) => {
         const s = useGameStore.getState();
         if (s.isPaused || s.screen !== 'playing') return;
 
@@ -416,10 +423,12 @@ const MobRenderer: React.FC = () => {
         const frameState = useGameStore.getState();
         const frameMobs = frameState.mobs;
         const framePlayerPos = frameState.playerPos;
+        let visibleIndex = 0;
 
-        for (let i = 0; i < frameMobs.length && i < children.length; i++) {
+        for (let i = 0; i < frameMobs.length && visibleIndex < children.length; i++) {
             const mob = frameMobs[i];
-            const group = children[i] as THREE.Group;
+            if ((mob.dimension ?? 'overworld') !== frameState.dimension) continue;
+            const group = children[visibleIndex++] as THREE.Group;
             if (!mob || !group) continue;
 
             const prediction = simulationAccumulator.current;
@@ -428,6 +437,11 @@ const MobRenderer: React.FC = () => {
                 mob.pos[1] + mob.vel[1] * prediction,
                 mob.pos[2] + (mob.vel[2] + (mob.knockback?.[2] || 0)) * prediction,
             );
+            const fuseProgress = mob.type === 'creeper' && mob.state === 'fuse'
+                ? THREE.MathUtils.clamp((mob.fuseTimer ?? 0) / 2000, 0, 1)
+                : 0;
+            const fusePulse = 0.5 + 0.5 * Math.sin(clock.elapsedTime * 18);
+            group.scale.setScalar(1 + fuseProgress * (0.18 + fusePulse * 0.12));
 
             // Face direction of movement
             if (mob.vel && (Math.abs(mob.vel[0]) > 0.1 || Math.abs(mob.vel[2]) > 0.1)) {
@@ -448,6 +462,24 @@ const MobRenderer: React.FC = () => {
             }
 
             const model = MOB_MODELS[mob.type] || MOB_MODELS.zombie;
+            if (mob.type === 'blaze') {
+                const upperRods = group.getObjectByName('blaze-rods-upper');
+                const lowerRods = group.getObjectByName('blaze-rods-lower');
+                if (upperRods) upperRods.rotation.y = clock.elapsedTime * 0.9;
+                if (lowerRods) lowerRods.rotation.y = -clock.elapsedTime * 1.2;
+            }
+            const head = group.children[0] as THREE.Mesh | undefined;
+            if (head) {
+                const grazes = mob.type === 'pig' || mob.type === 'cow' || mob.type === 'sheep' || mob.type === 'chicken';
+                const grazingPhase = clock.elapsedTime * 0.55 + mob.id * 1.7;
+                const grazing = mob.state === 'idle' && grazes
+                    ? Math.pow(Math.max(0, Math.sin(grazingPhase)), 10)
+                    : 0;
+                head.rotation.x = -grazing * 0.45;
+            }
+            if (Math.abs(mob.vel?.[1] ?? 0) < 0.1) {
+                group.position.y += speed > 0.2 ? Math.abs(Math.sin(phase * 2)) * 0.035 : 0;
+            }
             const dx = framePlayerPos[0] - mob.pos[0];
             const dy = framePlayerPos[1] - mob.pos[1];
             const dz = framePlayerPos[2] - mob.pos[2];
@@ -490,8 +522,12 @@ const MobRenderer: React.FC = () => {
                 for (const child of group.children) {
                     if (!(child as THREE.Mesh).isMesh) continue;
                     const material = (child as THREE.Mesh).material as THREE.MeshStandardMaterial;
-                    material.emissiveIntensity = hurtIntensity;
-                    material.emissive = hurtColor;
+                    if (!material.userData.hurtFlashBase) {
+                        material.userData.hurtFlashBase = material.emissive.clone();
+                        material.userData.hurtFlashIntensity = material.emissiveIntensity;
+                    }
+                    material.emissive.copy(isHurt ? hurtColor : material.userData.hurtFlashBase);
+                    material.emissiveIntensity = isHurt ? hurtIntensity : material.userData.hurtFlashIntensity;
                 }
             }
         }
@@ -520,6 +556,12 @@ const MobRenderer: React.FC = () => {
                     }
                     mat.color.set('#ffffff');
                 }
+                if (detailed && (faceTexture && (mob.type === 'enderman' || mob.type === 'blaze') ||
+                    mob.type === 'blaze' && part === 'blaze_rod')) {
+                    mat.emissive.set(mob.type === 'enderman' ? '#a64dff' : '#ff9e24');
+                    mat.emissiveMap = mat.map;
+                    mat.emissiveIntensity = mob.type === 'enderman' ? 1.6 : 0.75;
+                }
                 if (faceTexture) {
                     mat.transparent = true;
                     mat.alphaTest = 0.05;
@@ -534,14 +576,14 @@ const MobRenderer: React.FC = () => {
             meshes.push(
                 <mesh key="head" geometry={getGeo(...model.head.size)}
                     material={getUniqueMat(model.head.color, 'head')}
-                    position={[0, model.head.yOff, 0]} />
+                    position={[0, model.head.yOff, 0]} castShadow={detailed} receiveShadow={detailed} />
             );
 
             // Body
             meshes.push(
                 <mesh key="body" geometry={getGeo(...model.body.size)}
                     material={getUniqueMat(model.body.color, 'body')}
-                    position={[0, model.body.yOff, 0]} />
+                    position={[0, model.body.yOff, 0]} castShadow={detailed} receiveShadow={detailed} />
             );
 
             // Face detail (eyes/face)
@@ -600,7 +642,8 @@ const MobRenderer: React.FC = () => {
                 color: string,
                 position: [number, number, number],
             ) => meshes.push(
-                <mesh key={key} geometry={getGeo(...size)} material={getUniqueMat(color, key)} position={position} />
+                <mesh key={key} geometry={getGeo(...size)} material={getUniqueMat(color, key)}
+                    position={position} castShadow={detailed} receiveShadow={detailed} />
             );
 
             if (detailed && mob.type === 'pig') {
@@ -628,6 +671,26 @@ const MobRenderer: React.FC = () => {
                 addDetail('wing_r', [0.1, 0.2, 0.22], '#d8d8d0', [0.19, model.body.yOff, 0]);
             } else if (detailed && mob.type === 'sheep') {
                 addDetail('wool_fleece', [model.body.size[0] + 0.1, model.body.size[1] + 0.08, model.body.size[2] + 0.1], '#f0f0e8', [0, model.body.yOff, 0]);
+            }
+
+            if (detailed && mob.type === 'blaze') {
+                const rodMaterial = getUniqueMat(model.legs.color, 'blaze_rod');
+                const rods = (ring: number, radius: number) =>
+                    Array.from({ length: 3 }, (_, i) => {
+                        const angle = (i / 3) * Math.PI * 2 + ring * 0.52;
+                        return (
+                            <mesh key={`${ring}-${i}`} geometry={getGeo(0.1, 0.38, 0.1)}
+                                material={rodMaterial}
+                                position={[Math.cos(angle) * radius, 0, Math.sin(angle) * radius]}
+                                rotation={[0, 0, Math.cos(angle) * 0.18]} castShadow />
+                        );
+                    });
+                meshes.push(
+                    <group key="blaze-rods" name="blaze-rods">
+                        <group name="blaze-rods-upper" position={[0, 1.16, 0]}>{rods(0, 0.48)}</group>
+                        <group name="blaze-rods-lower" position={[0, 0.68, 0]}>{rods(1, 0.4)}</group>
+                    </group>
+                );
             }
 
             // Health bar

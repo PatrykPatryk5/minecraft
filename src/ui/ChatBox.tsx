@@ -185,7 +185,7 @@ const ChatBox: React.FC = () => {
             case '/weather': {
                 const w = parts[1] as 'clear' | 'rain' | 'thunder';
                 if (w === 'clear' || w === 'rain' || w === 'thunder') {
-                    s.setWeather(w, 1.0);
+                    s.setWeather(w, w === 'clear' ? 0 : 1);
                     addMessage(`Pogoda ustawiona na: ${w}`, 'success');
                 } else {
                     addMessage('Użyj: /weather <clear|rain|thunder>', 'error');
@@ -203,6 +203,7 @@ const ChatBox: React.FC = () => {
                     s.setPlayerPos([8, y + 2, 8]);
                     s.setHealth(20);
                     s.setHunger(20);
+                    s.setSaturation(5);
                     addMessage('Odrodzono na punkcie respawnu', 'info');
                 }, 1000);
                 break;
@@ -210,6 +211,7 @@ const ChatBox: React.FC = () => {
             case '/heal':
                 s.setHealth(s.maxHealth);
                 s.setHunger(s.maxHunger);
+                s.setSaturation(5);
                 addMessage('Uleczono! ❤ HP i 🍗 Hunger pełne', 'success');
                 playSound('eat');
                 break;
@@ -336,12 +338,14 @@ const ChatBox: React.FC = () => {
             const s = useGameStore.getState();
             if (s.activeOverlay !== 'none') return;
 
-            if (e.code === 'Slash' || e.code === 'KeyT') {
+            const chatKey = s.settings.keybinds.chat;
+            const commandKey = s.settings.keybinds.command;
+            if (e.code === chatKey || e.code === commandKey) {
                 e.preventDefault();
                 e.stopPropagation();
                 setIsOpen(true);
                 setChatOpen(true);
-                if (e.code === 'Slash') setInput('/');
+                if (e.code === commandKey) setInput('/');
                 setTimeout(() => inputRef.current?.focus(), 50);
             }
         };

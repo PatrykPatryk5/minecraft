@@ -21,11 +21,13 @@ const TOTAL_DEPTH = CLOUD_GRID_D * CLOUD_SCALE;
 const _dummy = new THREE.Object3D();
 
 function simpleNoise(x: number, z: number): number {
+    const u = (x / CLOUD_GRID_W) * Math.PI * 2;
+    const v = (z / CLOUD_GRID_D) * Math.PI * 2;
     return (
-        Math.sin(x * 0.1) * 0.5 +
-        Math.sin(z * 0.08) * 0.5 +
-        Math.sin((x + z) * 0.15) * 0.25 +
-        Math.sin((x - z) * 0.12) * 0.25
+        Math.sin(u * 3) * 0.5 +
+        Math.cos(v * 4) * 0.5 +
+        Math.sin((u + v) * 2) * 0.25 +
+        Math.cos((u - v) * 3) * 0.25
     );
 }
 
@@ -101,13 +103,13 @@ const Clouds: React.FC = () => {
 
         const playerPos = useGameStore.getState().playerPos;
 
-        // Snap the parent group to the player's general area, minus the wind wrapping offset.
-        // This gives the illusion of infinite clouds without moving the instances themselves.
-        const snapX = Math.floor(playerPos[0] / TOTAL_WIDTH) * TOTAL_WIDTH;
-        const snapZ = Math.floor(playerPos[2] / TOTAL_DEPTH) * TOTAL_DEPTH;
+        // Keep the repeating cloud tile centered around the player while its
+        // wind offset advances; otherwise the tile can drift hundreds of blocks away.
+        const snapX = windOffset.current + Math.round((playerPos[0] - windOffset.current) / TOTAL_WIDTH) * TOTAL_WIDTH;
+        const snapZ = Math.round(playerPos[2] / TOTAL_DEPTH) * TOTAL_DEPTH;
 
         wrapRef.current.position.set(
-            snapX + windOffset.current,
+            snapX,
             CLOUD_HEIGHT,
             snapZ
         );

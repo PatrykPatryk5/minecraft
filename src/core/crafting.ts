@@ -9,6 +9,7 @@
  */
 
 import { BlockType } from './blockTypes';
+import type { ModRecipeDefinition, ModSmeltingRecipeDefinition } from '../mods/types';
 
 export type RecipeType = 'shaped' | 'shapeless';
 
@@ -409,6 +410,18 @@ export const RECIPES: CraftingRecipe[] = [
     { type: 'shapeless', name: 'Płyta Muzyczna (Glitch)', result: B.MUSIC_DISC_12, count: 1, ingredients: [B.DIAMOND_GEM, B.DYE_BLACK, B.REDSTONE] },
 ];
 
+let modRecipes: CraftingRecipe[] = [];
+
+export function setModCraftingRecipes(recipes: ModRecipeDefinition[]): void {
+    modRecipes = recipes.map((recipe) => ({
+        type: recipe.type,
+        name: recipe.id,
+        result: recipe.result,
+        count: recipe.count,
+        ingredients: recipe.ingredients,
+    }));
+}
+
 // ══════════════════════════════════════════════════════════
 // SMELTING RECIPES (for Furnace)
 // ══════════════════════════════════════════════════════════
@@ -420,6 +433,7 @@ export const SMELTING_RECIPES: SmeltingRecipe[] = [
     { input: B.OAK_LOG, output: B.COAL, count: 1, name: 'Węgiel Drzewny', duration: 200 },
     { input: B.CLAY_BALL, output: B.BRICK_ITEM, count: 1, name: 'Cegła', duration: 200 },
     { input: B.PORKCHOP_RAW, output: B.PORKCHOP_COOKED, count: 1, name: 'Pieczona Wieprzowina', duration: 200 },
+    { input: B.MUTTON_RAW, output: B.MUTTON_COOKED, count: 1, name: 'Pieczona Baranina', duration: 200 },
     { input: B.BEEF_RAW, output: B.STEAK, count: 1, name: 'Stek', duration: 200 },
     { input: B.CHICKEN_RAW, output: B.CHICKEN_COOKED, count: 1, name: 'Pieczony Kurczak', duration: 200 },
     { input: B.POTATO, output: B.BAKED_POTATO, count: 1, name: 'Pieczony Ziemniak', duration: 200 },
@@ -432,6 +446,21 @@ export const SMELTING_RECIPES: SmeltingRecipe[] = [
     { input: B.DEEPSLATE_COPPER_ORE, output: B.COPPER_INGOT, count: 1, name: 'Sztabka Miedzi (łupek)', duration: 200 },
     { input: B.COBBLED_DEEPSLATE, output: B.DEEPSLATE, count: 1, name: 'Łupek', duration: 200 },
 ];
+
+let modSmeltingRecipes = new Map<number, SmeltingRecipe>();
+
+export function setModSmeltingRecipes(recipes: ModSmeltingRecipeDefinition[]): void {
+    modSmeltingRecipes = new Map(recipes.map((recipe) => [
+        recipe.input,
+        {
+            input: recipe.input,
+            output: recipe.output,
+            count: recipe.count,
+            name: recipe.id,
+            duration: recipe.duration,
+        },
+    ]));
+}
 
 /** Fuel values: how many items one piece of fuel can smelt */
 export const FUEL_VALUES: Record<number, number> = {
@@ -479,7 +508,11 @@ export function matchRecipe(
     }
     if (gridItems.length === 0) return null;
 
-    for (const recipe of RECIPES) {
+    const recipeCount = RECIPES.length + modRecipes.length;
+    for (let recipeIndex = 0; recipeIndex < recipeCount; recipeIndex++) {
+        const recipe = recipeIndex < RECIPES.length
+            ? RECIPES[recipeIndex]
+            : modRecipes[recipeIndex - RECIPES.length];
         if (recipe.type === 'shapeless') {
             // ─── Shapeless Matching ─────────────────────────
             const ingredients = [...(recipe.ingredients as (number | number[])[])];
@@ -558,7 +591,7 @@ export function matchRecipe(
 
 /** Find smelting recipe for an input item */
 export function findSmeltingRecipe(inputId: number): SmeltingRecipe | null {
-    return SMELTING_RECIPES.find(r => r.input === inputId) ?? null;
+    return SMELTING_RECIPES.find(r => r.input === inputId) ?? modSmeltingRecipes.get(inputId) ?? null;
 }
 
 /** Get fuel value (number of items it can smelt) */

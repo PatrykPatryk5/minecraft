@@ -171,6 +171,10 @@ wss.on('connection', (ws) => {
 
         if (packet.type === 'join') {
             if (playerId) return;
+            if (Array.isArray(packet.payload?.mods) && packet.payload.mods.length > 0) {
+                ws.send(encodePacket({ type: 'error', payload: { message: 'Serwer dedykowany obsługuje obecnie tylko vanilla.' } }));
+                return ws.close();
+            }
             if (players.size >= MAX_PLAYERS) {
                 ws.send(encodePacket({ type: 'error', payload: { message: 'Serwer jest pełny.' } }));
                 return ws.close();

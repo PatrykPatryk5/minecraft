@@ -1,6 +1,7 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import * as THREE from 'three';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
+import { PerformanceMonitor } from '@react-three/drei';
 import { Physics } from '@react-three/rapier';
 import World from './world/World';
 import Player from './player/Player';
@@ -22,6 +23,34 @@ import { ThrowablesManager } from './entities/Throwables';
 import SafeModule from './ui/SafeModule';
 
 type GraphicsQuality = ReturnType<typeof useGameStore.getState>['settings']['graphics'];
+
+function AdaptiveResolution({ baseDpr }: { baseDpr: number }) {
+    const setDpr = useThree((state) => state.setDpr);
+
+    return (
+        <PerformanceMonitor
+            flipflops={3}
+            onChange={({ factor }) => setDpr(baseDpr * (0.65 + factor * 0.35))}
+            onFallback={() => setDpr(baseDpr * 0.65)}
+        />
+    );
+}
+
+function RendererSettings({ graphics }: { graphics: GraphicsQuality }) {
+    const { gl } = useThree();
+    const useShadows = graphics === 'fancy' || graphics === 'fabulous';
+
+    useEffect(() => {
+        gl.outputColorSpace = THREE.SRGBColorSpace;
+        gl.toneMapping = graphics === 'fast' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+        gl.toneMappingExposure = graphics === 'fabulous' ? 1.12 : graphics === 'fancy' ? 1.05 : 1;
+        gl.shadowMap.enabled = useShadows;
+        gl.shadowMap.type = THREE.PCFShadowMap;
+        gl.shadowMap.needsUpdate = true;
+    }, [gl, graphics, useShadows]);
+
+    return null;
+}
 
 function SceneContent() {
     const dimension = useGameStore((s) => s.dimension);
@@ -81,23 +110,18 @@ export default function GameCanvas({ fov, graphics }: { fov: number; graphics: G
                 (globalThis as any).__minecraftRendererBackend = backend;
                 return renderer as unknown as THREE.WebGLRenderer;
             }}
-            shadows={useShadows ? { type: graphics === 'fabulous' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap } : false}
+            shadows={useShadows ? { type: THREE.PCFShadowMap } : false}
             dpr={dpr}
             style={{ width: '100%', height: '100%' }}
             onContextMenu={(e) => e.preventDefault()}
             frameloop="always"
             performance={{ min: 0.5 }}
-            onCreated={({ gl }) => {
-                gl.outputColorSpace = THREE.SRGBColorSpace;
-                gl.toneMapping = graphics === 'fast' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-                gl.toneMappingExposure = graphics === 'fabulous' ? 1.06 : 1.0;
-                gl.shadowMap.enabled = useShadows;
-                if (useShadows) {
-                    gl.shadowMap.type = graphics === 'fabulous' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-                }
-            }}
         >
-            <Suspense fallback={null}><SceneContent /></Suspense>
+            <Suspense fallback={null}>
+                <RendererSettings graphics={graphics} />
+                <AdaptiveResolution baseDpr={dpr} />
+                <SceneContent />
+            </Suspense>
         </Canvas>
     );
 }

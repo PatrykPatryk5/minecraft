@@ -174,7 +174,7 @@ export const tickWorld = () => {
         for (let i = 0; i < RANDOM_TICKS_PER_CHUNK; i++) {
             // Pick random index directly from flat array
             const randIdx = Math.floor(Math.random() * CHUNK_VOLUME);
-            const block = chunk[randIdx];
+            const block = chunk[randIdx] & 0x0FFF;
 
             // Fast exit for non-ticking blocks (Air, Stone, Dirt, Water)
             if (block === BlockType.AIR || block === BlockType.STONE || block === BlockType.DIRT || block === BlockType.WATER) continue;

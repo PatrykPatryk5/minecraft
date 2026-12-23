@@ -1,10 +1,11 @@
 import React, { useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { Sky, Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import useGameStore from '../store/gameStore';
+import { globalTerrainUniforms } from '../core/constants';
 
 const CYCLE_SECONDS = 20 * 60;
+const SKY_RADIUS = 500;
 
 function lerp(a: number, b: number, t: number): number {
     return a + (b - a) * t;
@@ -13,6 +14,62 @@ function lerp(a: number, b: number, t: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
     const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
     return t * t * (3 - 2 * t);
+}
+
+function Starfield({ count, radius, depth, saturation, size, speed }: {
+    count: number;
+    radius: number;
+    depth: number;
+    saturation: number;
+    size: number;
+    speed: number;
+}) {
+    const pointsRef = useRef<THREE.Points>(null);
+    const { geometry, material } = useMemo(() => {
+        const positions = new Float32Array(count * 3);
+        const colors = new Float32Array(count * 3);
+        const geometry = new THREE.BufferGeometry();
+        const color = new THREE.Color();
+        let seed = count * 31 + Math.round(radius);
+        const random = () => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 0x100000000;
+        };
+
+        for (let i = 0; i < count; i++) {
+            const y = random() * 2 - 1;
+            const ring = Math.sqrt(1 - y * y);
+            const angle = random() * Math.PI * 2;
+            const distance = radius + random() * depth;
+            const offset = i * 3;
+            positions[offset] = Math.cos(angle) * ring * distance;
+            positions[offset + 1] = y * distance;
+            positions[offset + 2] = Math.sin(angle) * ring * distance;
+            color.setHSL(i / count, saturation, 0.9);
+            color.toArray(colors, offset);
+        }
+
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+        const material = new THREE.PointsMaterial({
+            size,
+            vertexColors: true,
+            transparent: true,
+            opacity: 0.85,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            toneMapped: false,
+        });
+        return { geometry, material };
+    }, [count, depth, radius, saturation, size]);
+
+    useFrame(({ camera }, delta) => {
+        if (!pointsRef.current) return;
+        pointsRef.current.position.copy(camera.position);
+        pointsRef.current.rotation.y += delta * speed * 0.01;
+    });
+
+    return <points ref={pointsRef} geometry={geometry} material={material} frustumCulled={false} />;
 }
 
 const DayNightCycle: React.FC = () => {
@@ -29,11 +86,38 @@ const DayNightCycle: React.FC = () => {
     const ambLightRef = useRef<THREE.AmbientLight>(null);
     const hemiRef = useRef<THREE.HemisphereLight>(null);
     const shadowFrustumRef = useRef(0);
-    const { scene } = useThree();
+    const { scene, camera, gl } = useThree();
+    const skyRef = useRef<THREE.Mesh>(null);
+    const sunRef = useRef<THREE.Mesh>(null);
+    const moonRef = useRef<THREE.Mesh>(null);
+    const celestialGeometry = useMemo(() => new THREE.SphereGeometry(8, 24, 16), []);
+    const sunMaterial = useMemo(() => new THREE.MeshBasicMaterial({
+        color: '#fff2d5',
+        toneMapped: false,
+        fog: false,
+    }), []);
+    const moonMaterial = useMemo(() => new THREE.MeshBasicMaterial({
+        color: '#c6d9ff',
+        toneMapped: false,
+        fog: false,
+    }), []);
+    const skyGeometry = useMemo(() => {
+        const geometry = new THREE.SphereGeometry(SKY_RADIUS, 32, 16);
+        const positions = geometry.getAttribute('position');
+        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(positions.count * 3), 3));
+        return geometry;
+    }, []);
+    const skyMaterial = useMemo(() => new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+        toneMapped: false,
+    }), []);
 
     const timeRef = useRef(useGameStore.getState().dayTime);
     const lastStoreUpdate = useRef(0);
-    const [uiTime, setUiTime] = React.useState(timeRef.current);
+    const nightStarsRef = useRef<THREE.Group>(null);
 
     const sunColors = useMemo(() => ({
         day: new THREE.Color('#fff5e0'),
@@ -44,15 +128,23 @@ const DayNightCycle: React.FC = () => {
     const skyColors = useMemo(() => ({
         day: new THREE.Color('#356296'),
         dawn: new THREE.Color('#884422'),
-        night: new THREE.Color('#080812'),
+        night: new THREE.Color('#111a2b'),
         storm: new THREE.Color('#444a55'),
     }), []);
-    const colorScratch = useMemo(() => ({ base: new THREE.Color(), warm: new THREE.Color(), fog: new THREE.Color() }), []);
+    const colorScratch = useMemo(() => ({
+        base: new THREE.Color(),
+        warm: new THREE.Color(),
+        fog: new THREE.Color(),
+        zenith: new THREE.Color(),
+        horizon: new THREE.Color(),
+        vertex: new THREE.Color(),
+    }), []);
 
     const weather = useGameStore((s) => s.weather);
     const weatherIntensity = useGameStore((s) => s.weatherIntensity);
 
     useFrame((_, delta) => {
+        if (skyRef.current) skyRef.current.position.copy(camera.position);
         const safeDelta = Math.min(delta, 0.1);
         timeRef.current = (timeRef.current + safeDelta / CYCLE_SECONDS) % 1;
         const t = timeRef.current;
@@ -76,7 +168,6 @@ const DayNightCycle: React.FC = () => {
                     state.setDayTime(t);
                 }
             }
-            setUiTime(timeRef.current);
         }
 
         const angle = t * Math.PI * 2;
@@ -85,10 +176,38 @@ const DayNightCycle: React.FC = () => {
         const sunZ = Math.sin(angle + Math.PI * 0.5) * 150;
 
         const isOverworld = currentDim === 'overworld';
+        const skyDistance = SKY_RADIUS * 0.82;
+        const playerPos = useGameStore.getState().playerPos;
+        if (sunRef.current) {
+            sunRef.current.position.set(
+                playerPos[0] + Math.cos(angle) * skyDistance,
+                playerPos[1] + Math.sin(angle) * skyDistance,
+                playerPos[2] + Math.sin(angle + Math.PI * 0.5) * skyDistance,
+            );
+            sunRef.current.visible = isOverworld && sunY > -15;
+        }
+        if (moonRef.current) {
+            moonRef.current.position.set(
+                playerPos[0] - Math.cos(angle) * skyDistance,
+                playerPos[1] - Math.sin(angle) * skyDistance,
+                playerPos[2] - Math.sin(angle + Math.PI * 0.5) * skyDistance,
+            );
+            moonRef.current.visible = isOverworld && sunY < 15;
+        }
 
         const sunHeight = Math.sin(angle);
         const daylight = smoothstep(-0.1, 0.12, sunHeight);
+        const baseExposure = graphics === 'fabulous' ? 1.15 : graphics === 'fancy' ? 1.08 : 1;
+        const lowLightBoost = currentDim === 'overworld' ? (1 - daylight) * 0.32 : 0.18;
+        gl.toneMappingExposure = baseExposure + lowLightBoost;
+        const ambientFill = currentDim === 'overworld'
+            ? lerp(0.14, 0.02, daylight)
+            : currentDim === 'nether' ? 0.07 : 0.09;
+        globalTerrainUniforms.uAmbientFill.value = ambientFill * brightnessMultiplier;
         const isNight = daylight < 0.08;
+        if (nightStarsRef.current) {
+            nightStarsRef.current.visible = isNight && isOverworld;
+        }
         const dawnFactor = Math.max(0, 1 - Math.abs(t - 0.25) / 0.12);
         const duskFactor = Math.max(0, 1 - Math.abs(t - 0.75) / 0.12);
         const twilight = Math.max(dawnFactor, duskFactor);
@@ -134,37 +253,48 @@ const DayNightCycle: React.FC = () => {
             colorScratch.warm.copy(colorScratch.base).lerp(sunColors.dawn, twilight * 0.45);
             dirLightRef.current.color.copy(colorScratch.warm);
             const weatherFactor = 1.0 - (weatherIntensity * 0.35);
-            const sunIntensity = lerp(0.03, 1.0, daylight) + twilight * 0.08;
+            const sunIntensity = lerp(0.08, 1.0, daylight) + twilight * 0.08;
             dirLightRef.current.intensity = sunIntensity * weatherFactor * brightnessMultiplier;
         }
 
         if (ambLightRef.current) {
             if (currentDim === 'nether') {
-                ambLightRef.current.intensity = 0.7 * brightnessMultiplier;
-                ambLightRef.current.color.set('#622');
+                ambLightRef.current.intensity = 0.8 * brightnessMultiplier;
+                ambLightRef.current.color.set('#a45b40');
             } else if (currentDim === 'end') {
-                ambLightRef.current.intensity = 0.5 * brightnessMultiplier;
-                ambLightRef.current.color.set('#2a1a35');
+                ambLightRef.current.intensity = 0.65 * brightnessMultiplier;
+                ambLightRef.current.color.set('#82739d');
             } else {
-                ambLightRef.current.intensity = lerp(0.08, 0.3, daylight) * brightnessMultiplier;
-                colorScratch.fog.copy(skyColors.night).lerp(skyColors.day, daylight);
-                ambLightRef.current.color.copy(colorScratch.fog);
+                ambLightRef.current.intensity = lerp(0.42, 0.34, daylight) * brightnessMultiplier;
+                colorScratch.base.copy(sunColors.moonlight).lerp(sunColors.day, daylight);
+                colorScratch.base.lerp(sunColors.dawn, twilight * 0.18);
+                ambLightRef.current.color.copy(colorScratch.base);
             }
         }
 
         if (hemiRef.current) {
-            colorScratch.fog.copy(skyColors.night).lerp(skyColors.day, daylight);
-            hemiRef.current.color.copy(colorScratch.fog);
-            hemiRef.current.groundColor.set('#553322');
-            hemiRef.current.intensity = lerp(0.015, 0.11, daylight) * brightnessMultiplier;
+            if (currentDim === 'nether') {
+                hemiRef.current.color.set('#b36e48');
+                hemiRef.current.groundColor.set('#4d2019');
+                hemiRef.current.intensity = 0.12 * brightnessMultiplier;
+            } else if (currentDim === 'end') {
+                hemiRef.current.color.set('#9a82b4');
+                hemiRef.current.groundColor.set('#34253e');
+                hemiRef.current.intensity = 0.1 * brightnessMultiplier;
+            } else {
+                colorScratch.base.copy(sunColors.moonlight).lerp(sunColors.day, daylight);
+                hemiRef.current.color.copy(colorScratch.base);
+                hemiRef.current.groundColor.set('#63554e');
+                hemiRef.current.intensity = lerp(0.12, 0.14, daylight) * brightnessMultiplier;
+            }
         }
 
         const isUnderwater = useGameStore.getState().isUnderwater;
         if (scene.fog && scene.fog instanceof THREE.Fog && currentDim === 'overworld') {
             if (isUnderwater) {
-                scene.fog.color.set('#0a2860');
+                scene.fog.color.set('#12457a');
                 scene.fog.near = 1;
-                scene.fog.far = 25;
+                scene.fog.far = 32;
             } else {
                 colorScratch.fog.copy(skyColors.night).lerp(skyColors.day, daylight).lerp(skyColors.dawn, twilight * 0.4);
 
@@ -179,29 +309,46 @@ const DayNightCycle: React.FC = () => {
             }
         }
 
+        if (lastStoreUpdate.current === 0 && currentDim === 'overworld') {
+            colorScratch.zenith.copy(skyColors.night).lerp(skyColors.day, daylight);
+            colorScratch.horizon.copy(colorScratch.zenith).lerp(skyColors.dawn, twilight * 0.45);
+            if (weather !== 'clear') colorScratch.horizon.lerp(skyColors.storm, weatherIntensity);
+
+            const positions = skyGeometry.getAttribute('position');
+            const colors = skyGeometry.getAttribute('color') as THREE.BufferAttribute;
+            const values = colors.array as Float32Array;
+            for (let i = 0; i < positions.count; i++) {
+                const height = positions.getY(i) / SKY_RADIUS;
+                const gradient = smoothstep(-0.15, 0.75, height);
+                colorScratch.vertex.copy(colorScratch.horizon).lerp(colorScratch.zenith, gradient);
+                colorScratch.vertex.toArray(values, i * 3);
+            }
+            colors.needsUpdate = true;
+        }
+
     });
 
-    const angle = uiTime * Math.PI * 2;
+    const angle = timeRef.current * Math.PI * 2;
     const sunX = Math.cos(angle) * 150;
     const sunY = Math.sin(angle) * 150;
     const sunZ = Math.sin(angle + Math.PI * 0.5) * 150;
-    const daylightUi = smoothstep(-0.1, 0.12, Math.sin(angle));
-    const isNightUi = daylightUi < 0.08;
     const initialShadowFrustum = Math.min(220, Math.max(96, renderDist * 14));
 
     return (
         <>
             {currentDim === 'overworld' && (
-                <Sky
-                    sunPosition={[sunX, sunY, sunZ]}
-                    turbidity={isNightUi ? 0 : 3}
-                    rayleigh={isNightUi ? 0 : 0.3}
-                    mieCoefficient={0.005}
-                    mieDirectionalG={0.8}
-                />
+                <mesh ref={skyRef} geometry={skyGeometry} material={skyMaterial} frustumCulled={false} renderOrder={-1000} />
             )}
-            {isNightUi && currentDim === 'overworld' && <Stars radius={300} depth={50} count={7000} factor={4} saturation={0} fade speed={1} />}
-            {currentDim === 'end' && <Stars radius={300} depth={50} count={1000} factor={2} saturation={1} fade speed={0.2} />}
+            {currentDim === 'overworld' && (
+                <>
+                    <mesh ref={sunRef} geometry={celestialGeometry} material={sunMaterial} frustumCulled={false} />
+                    <mesh ref={moonRef} geometry={celestialGeometry} material={moonMaterial} frustumCulled={false} />
+                </>
+            )}
+            <group ref={nightStarsRef} visible={false}>
+                <Starfield radius={300} depth={50} count={7000} size={2.2} saturation={0} speed={1} />
+            </group>
+            {currentDim === 'end' && <Starfield radius={300} depth={50} count={1000} size={1.6} saturation={1} speed={0.2} />}
             <ambientLight ref={ambLightRef} intensity={0.5} />
             <directionalLight
                 ref={dirLightRef}

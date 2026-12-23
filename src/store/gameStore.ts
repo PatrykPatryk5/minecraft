@@ -14,8 +14,8 @@
 import { create } from 'zustand';
 import { BlockType, DEFAULT_HOTBAR, EMPTY_HOTBAR, BLOCK_DATA } from '../core/blockTypes';
 import { saveChunk, savePlayerState, loadPlayerState, clearAllChunks, clearPlayerState, PlayerSaveState } from '../core/storage';
-import { blockIndex, CHUNK_VOLUME } from '../core/terrainGen';
-import { SMELTING_RECIPES, FUEL_VALUES } from '../core/crafting';
+import { blockIndex, CHUNK_VOLUME, MAX_HEIGHT } from '../core/terrainGen';
+import { findSmeltingRecipe, FUEL_VALUES } from '../core/crafting';
 import { playSound } from '../audio/sounds';
 
 // ─── Helpers ─────────────────────────────────────────────
@@ -34,7 +34,7 @@ export const LIGHT_SOURCE_IDS = new Set([
 
 // ─── Types ───────────────────────────────────────────────
 export type GameMode = 'survival' | 'creative' | 'spectator';
-export type GameScreen = 'mainMenu' | 'worldCreate' | 'settings' | 'keybinds' | 'multiplayer' | 'playing' | 'paused' | 'credits';
+export type GameScreen = 'mainMenu' | 'worldCreate' | 'settings' | 'mods' | 'keybinds' | 'multiplayer' | 'playing' | 'paused' | 'credits';
 export type Dimension = 'overworld' | 'nether' | 'end';
 
 // ── GameState Interface ───────────────────────────────────
@@ -80,6 +80,9 @@ export interface GameSettings {
     smoothLighting: boolean;
     fullscreen: boolean;
     brightness: number; // 0.01 to 1.0
+    allowModdedMultiplayer: boolean;
+    showTouchControlsOnDesktop: boolean;
+    language: string;
     keybinds: Keybinds;
 }
 
@@ -107,6 +110,7 @@ export interface FallingBlock {
     id: string;
     type: number;
     pos: [number, number, number];
+    dimension?: Dimension;
     velocity?: [number, number, number];
     isDebris?: boolean;
 }
@@ -226,6 +230,9 @@ export interface GameState {
     maxHealth: number;
     hunger: number;
     maxHunger: number;
+    saturation: number;
+    setSaturation: (value: number) => void;
+    consumeFood: (amount: number) => void;
     absorption: number;
     setAbsorption: (a: number) => void;
     setHealth: (h: number, source?: string) => void;
@@ -383,7 +390,7 @@ export interface GameState {
     // ── Falling/Gravity Blocks ─────────────────────────────
     fallingBlocks: FallingBlock[];
     spawnFallingBlock: (type: number, pos: [number, number, number], velocity?: [number, number, number], isDebris?: boolean) => void;
-    landFallingBlock: (id: string, pos: [number, number, number], type: number) => void;
+    landFallingBlock: (id: string, pos: [number, number, number], type: number) => [number, number, number] | null;
     removeFallingBlock: (id: string) => void;
 
     // ── Chests ─────────────────────────────────────────────
@@ -433,6 +440,44 @@ const defaultKeybinds: Keybinds = {
     command: 'Slash',
 };
 
+function loadSavedLanguage(): string {
+    try {
+        const saved = typeof localStorage === 'undefined' ? null : localStorage.getItem('mcraft_language');
+        return saved && /^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|[0-9]{3}))?$/.test(saved)
+            ? saved
+            : 'pl';
+    } catch (error) {
+        console.warn('[Settings] Could not read the saved language:', error);
+        return 'pl';
+    }
+}
+
+function saveLanguage(language: string): void {
+    try {
+        localStorage.setItem('mcraft_language', language);
+    } catch (error) {
+        console.warn('[Settings] Could not save the selected language:', error);
+    }
+}
+
+function loadSavedTouchControlsOnDesktop(): boolean {
+    try {
+        return typeof localStorage !== 'undefined' &&
+            localStorage.getItem('mcraft_touch_controls_desktop') === 'true';
+    } catch (error) {
+        console.warn('[Settings] Could not read the desktop touch-controls setting:', error);
+        return false;
+    }
+}
+
+function saveTouchControlsOnDesktop(enabled: boolean): void {
+    try {
+        localStorage.setItem('mcraft_touch_controls_desktop', String(enabled));
+    } catch (error) {
+        console.warn('[Settings] Could not save the desktop touch-controls setting:', error);
+    }
+}
+
 const defaultSettings: GameSettings = {
     renderDistance: 6,
     fov: 75,
@@ -448,6 +493,9 @@ const defaultSettings: GameSettings = {
     smoothLighting: true,
     fullscreen: false,
     brightness: 0.5,
+    allowModdedMultiplayer: false,
+    showTouchControlsOnDesktop: loadSavedTouchControlsOnDesktop(),
+    language: loadSavedLanguage(),
     keybinds: { ...defaultKeybinds },
 };
 
@@ -460,6 +508,20 @@ export const emptyArmor = (): ArmorSlots => ({
 
 const emptySlot = (): InventorySlot => ({ id: 0, count: 0 });
 const makeSlots = (n: number): InventorySlot[] => Array.from({ length: n }, emptySlot);
+const emptyFurnace = (): FurnaceState => ({
+    inputSlot: emptySlot(),
+    fuelSlot: emptySlot(),
+    outputSlot: emptySlot(),
+    burnTimeRemaining: 0,
+    burnTimeTotal: 0,
+    cookProgress: 0,
+    cookTimeTotal: 200,
+});
+const emptyDimensionChunks = () => ({
+    overworld: { chunks: {}, lightSources: {}, chunkVersions: {}, generatedChunks: new Set<string>() },
+    nether: { chunks: {}, lightSources: {}, chunkVersions: {}, generatedChunks: new Set<string>() },
+    end: { chunks: {}, lightSources: {}, chunkVersions: {}, generatedChunks: new Set<string>() },
+});
 const hotbarFromIds = (ids: number[]): InventorySlot[] =>
     ids.map(id => id ? { id, count: 64, durability: BLOCK_DATA[id]?.maxDurability } : emptySlot());
 
@@ -760,7 +822,13 @@ const useGameStore = create<GameState>((set, get) => ({
 
     weather: 'clear' as 'clear' | 'rain' | 'thunder',
     weatherIntensity: 0,
-    setWeather: (type, intensity) => set({ weather: type, weatherIntensity: intensity }),
+    setWeather: (type, intensity) => {
+        const defaultIntensity = type === 'clear' ? 0 : 1;
+        const resolvedIntensity = Number.isFinite(intensity)
+            ? Math.max(0, Math.min(1, intensity!))
+            : defaultIntensity;
+        set({ weather: type, weatherIntensity: resolvedIntensity });
+    },
 
     arrows: {},
     addArrow: (pos, velocity) => {
@@ -1029,17 +1097,60 @@ const useGameStore = create<GameState>((set, get) => ({
         }));
     },
 
-    resetWorld: () => set({
+    resetWorld: () => set((s) => ({
         chunks: {},
         networkBlockOverrides: {},
+        lightSources: {},
         chunkVersions: {},
         generatedChunks: new Set(),
+        dimension: 'overworld' as Dimension,
+        dimensionChunks: emptyDimensionChunks(),
         playerPos: [0, 80, 0] as [number, number, number],
-        health: 20,
-        hunger: 20,
+        playerVel: [0, 0, 0],
+        playerRot: [0, 0],
+        health: s.maxHealth,
+        absorption: 0,
+        hunger: s.maxHunger,
+        saturation: Math.min(5, s.maxHunger),
+        oxygen: s.maxOxygen,
+        isUnderwater: false,
+        isDead: false,
+        deathReason: null,
+        xp: 0,
+        xpLevel: 0,
+        xpProgress: 0,
+        inventory: makeSlots(27),
+        hotbar: makeSlots(9),
+        hotbarSlot: 0,
+        armor: emptyArmor(),
+        cursorItem: null,
+        craftingGrid: makeSlots(9),
+        inventoryCraftingGrid: makeSlots(4),
+        furnace: emptyFurnace(),
+        miningProgressValue: 0,
+        lookingAt: null,
+        mobs: [],
+        arrows: {},
+        primedTNT: [],
+        eyesOfEnder: {},
+        pearls: {},
+        droppedItems: [],
+        fallingBlocks: [],
+        doors: {},
+        chests: {},
+        pistons: {},
+        fallDistance: 0,
+        dragonDefeated: false,
+        weather: 'clear',
+        weatherIntensity: 0,
         dayTime: 0.3,
+        isPaused: false,
         activeOverlay: 'none' as ActiveOverlay,
-    }),
+        isLocked: false,
+        isChatOpen: false,
+        connectedPlayers: {},
+        serverWarning: null,
+    })),
 
     setWorldSeed: (seed) => set((s) => ({
         worldSeed: seed,
@@ -1048,16 +1159,23 @@ const useGameStore = create<GameState>((set, get) => ({
 
     // ── Player ────────────────────────────────────────────
     playerPos: [8, 80, 8] as [number, number, number],
-    setPlayerPos: (p) => set({ playerPos: p }),
+    setPlayerPos: (p) => set((s) => (
+        s.playerPos.every((value, index) => value === p[index]) ? s : { playerPos: p }
+    )),
     playerVel: [0, 0, 0] as [number, number, number],
-    setPlayerVel: (v) => set({ playerVel: v }),
+    setPlayerVel: (v) => set((s) => (
+        s.playerVel.every((value, index) => value === v[index]) ? s : { playerVel: v }
+    )),
     playerRot: [0, 0] as [number, number],
-    setPlayerRot: (r) => set({ playerRot: r }),
+    setPlayerRot: (r) => set((s) => (
+        s.playerRot.every((value, index) => value === r[index]) ? s : { playerRot: r }
+    )),
 
     health: 20,
     maxHealth: 20,
     hunger: 20,
     maxHunger: 20,
+    saturation: 5,
     absorption: 0,
     setAbsorption: (a) => set({ absorption: Math.max(0, a) }),
     setHealth: (h, source) => {
@@ -1117,7 +1235,25 @@ const useGameStore = create<GameState>((set, get) => ({
 
         playSound('hurt');
     },
-    setHunger: (h) => set({ hunger: Math.max(0, Math.min(get().maxHunger, h)) }),
+    setHunger: (h) => set((s) => {
+        const hunger = Math.max(0, Math.min(s.maxHunger, h));
+        const saturation = Math.min(s.saturation, hunger);
+        return hunger === s.hunger && saturation === s.saturation ? s : { hunger, saturation };
+    }),
+    setSaturation: (value) => set((s) => {
+        const saturation = Math.max(0, Math.min(s.hunger, value));
+        return saturation === s.saturation ? s : { saturation };
+    }),
+    consumeFood: (amount) => {
+        if (!Number.isFinite(amount) || amount <= 0) return;
+        set((s) => {
+            const saturationLoss = Math.min(s.saturation, amount);
+            const hungerLoss = amount - saturationLoss;
+            const saturation = s.saturation - saturationLoss;
+            const hunger = Math.max(0, s.hunger - hungerLoss);
+            return saturation === s.saturation && hunger === s.hunger ? s : { saturation, hunger };
+        });
+    },
 
     // ── XP ────────────────────────────────────────────────
     xp: 0,
@@ -1283,15 +1419,7 @@ const useGameStore = create<GameState>((set, get) => ({
     setInventoryCraftingGrid: (g) => set({ inventoryCraftingGrid: g }),
 
     // ── Furnace ───────────────────────────────────────────
-    furnace: {
-        inputSlot: emptySlot(),
-        fuelSlot: emptySlot(),
-        outputSlot: emptySlot(),
-        burnTimeRemaining: 0,
-        burnTimeTotal: 0,
-        cookProgress: 0,
-        cookTimeTotal: 200,
-    },
+    furnace: emptyFurnace(),
     setFurnace: (f: FurnaceState, fromNetwork: boolean = false) => {
         set({ furnace: f });
         if (!fromNetwork && get().isMultiplayer) {
@@ -1305,10 +1433,12 @@ const useGameStore = create<GameState>((set, get) => ({
         const f = s.furnace;
 
         let newBurnRemaining = f.burnTimeRemaining;
-        const recipe = SMELTING_RECIPES.find(r => r.input === f.inputSlot.id);
+        const recipe = findSmeltingRecipe(f.inputSlot.id) ?? undefined;
+        const outputMaxStack = recipe ? BLOCK_DATA[recipe.output]?.stackSize ?? 64 : 0;
         const canCook = recipe !== undefined &&
             f.inputSlot.count >= 1 &&
-            (f.outputSlot.id === 0 || (f.outputSlot.id === recipe.output && f.outputSlot.count < 64));
+            (f.outputSlot.id === 0 ||
+                (f.outputSlot.id === recipe.output && f.outputSlot.count + recipe.count <= outputMaxStack));
 
         let newCookProgress = f.cookProgress;
         let consumedFuel = false;
@@ -1381,14 +1511,10 @@ const useGameStore = create<GameState>((set, get) => ({
         const canEat = isGoldenApple || s.hunger < s.maxHunger;
         if (!canEat) return;
 
-        // Restore hunger (capped at max)
-        s.setHunger(Math.min(s.maxHunger, s.hunger + info.foodRestore));
-
-        // Food saturation: high-calorie foods slow hunger drain
-        // Saturation = foodRestore * saturationModifier (stored in blockData or default 0.6)
-        const satMod = (info as any).saturation ?? 0.6;
-        const newSat = Math.min(s.maxHunger, (s as any).saturation ?? 0 + info.foodRestore * satMod);
-        set({ saturation: newSat } as any);
+        const hunger = Math.min(s.maxHunger, s.hunger + info.foodRestore);
+        const saturationGain = info.foodRestore * (info.saturationModifier ?? 0.6) * 2;
+        const saturation = Math.min(hunger, s.saturation + saturationGain);
+        set({ hunger, saturation });
 
         // Golden Apple: +4 HP + absorption effect
         if (isGoldenApple) {
@@ -1438,23 +1564,29 @@ const useGameStore = create<GameState>((set, get) => ({
 
     // ── Settings ──────────────────────────────────────────
     settings: { ...defaultSettings },
-    updateSettings: (partial) => set((s) => {
-        let newSettings = { ...s.settings, ...partial };
-
-        // ZIEMNIAK (Potato) Mode presets
-        if (partial.graphics === 'potato') {
-            newSettings = {
-                ...newSettings,
-                renderDistance: 2,
-                smoothLighting: false,
-                particles: 'minimal',
-                viewBobbing: false,
-                brightness: 1.0, // Brighter because no shadows
-            };
+    updateSettings: (partial) => {
+        if (typeof partial.language === 'string') saveLanguage(partial.language);
+        if (typeof partial.showTouchControlsOnDesktop === 'boolean') {
+            saveTouchControlsOnDesktop(partial.showTouchControlsOnDesktop);
         }
+        return set((s) => {
+            let newSettings = { ...s.settings, ...partial };
 
-        return { settings: newSettings, renderDistance: newSettings.renderDistance, fov: newSettings.fov };
-    }),
+            // ZIEMNIAK (Potato) Mode presets
+            if (partial.graphics === 'potato') {
+                newSettings = {
+                    ...newSettings,
+                    renderDistance: 2,
+                    smoothLighting: false,
+                    particles: 'minimal',
+                    viewBobbing: false,
+                    brightness: 1.0, // Brighter because no shadows
+                };
+            }
+
+            return { settings: newSettings, renderDistance: newSettings.renderDistance, fov: newSettings.fov };
+        });
+    },
     renderDistance: defaultSettings.renderDistance,
     setRenderDistance: (d) => set((s) => ({
         renderDistance: d, settings: { ...s.settings, renderDistance: d },
@@ -1482,12 +1614,18 @@ const useGameStore = create<GameState>((set, get) => ({
     }),
 
     // ── Mobile / Virtual Input ────────────────────────────
-    isMobile: /iPhone|iPad|iPod|Android/i.test(typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+    isMobile: typeof navigator !== 'undefined' &&
+        (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ||
+            (navigator.maxTouchPoints > 0 &&
+                typeof window !== 'undefined' &&
+                window.matchMedia?.('(pointer: coarse)').matches === true)),
     setIsMobile: (v) => set({ isMobile: v }),
     virtualKeys: {},
-    setVirtualKey: (key, pressed) => set((s) => ({
-        virtualKeys: { ...s.virtualKeys, [key]: pressed }
-    })),
+    setVirtualKey: (key, pressed) => set((s) => (
+        s.virtualKeys[key] === pressed
+            ? s
+            : { virtualKeys: { ...s.virtualKeys, [key]: pressed } }
+    )),
 
     // ── Multiplayer ───────────────────────────────────────
     // Provide a Math.random fallback since crypto.randomUUID() is unavailable on non-HTTPS LAN connections
@@ -1637,15 +1775,25 @@ const useGameStore = create<GameState>((set, get) => ({
     // ── Falling/Gravity Blocks ─────────────────────────────
     fallingBlocks: [],
     spawnFallingBlock: (type, pos, velocity, isDebris) => set((s) => ({
-        fallingBlocks: [...s.fallingBlocks, { id: Math.random().toString(36).substr(2, 9), type, pos, velocity, isDebris }]
+        fallingBlocks: [...s.fallingBlocks, {
+            id: Math.random().toString(36).substr(2, 9),
+            type,
+            pos,
+            dimension: s.dimension,
+            velocity,
+            isDebris
+        }]
     })),
     landFallingBlock: (id, pos, type) => {
         const s = get();
+        const fallingBlock = s.fallingBlocks.find((block) => block.id === id);
+        if (!fallingBlock || (fallingBlock.dimension ?? 'overworld') !== s.dimension) return null;
+
         let [x, y, z] = pos;
 
         // Prevent multiple falling blocks from merging into a single voxel
         // by scanning upwards for the first empty/replaceable space.
-        while (y <= 255) {
+        while (y < MAX_HEIGHT) {
             const currentObj = s.getBlock(x, y, z);
             const isReplaceable =
                 currentObj === 0 ||
@@ -1658,8 +1806,14 @@ const useGameStore = create<GameState>((set, get) => ({
             y++;
         }
 
+        if (y <= 0 || y >= MAX_HEIGHT) {
+            s.removeFallingBlock(id);
+            return null;
+        }
+
         s.addBlock(x, y, z, type);
         set((s) => ({ fallingBlocks: s.fallingBlocks.filter(b => b.id !== id) }));
+        return [x, y, z];
     },
     removeFallingBlock: (id: string) => set((s) => ({
         fallingBlocks: s.fallingBlocks.filter(b => b.id !== id)
@@ -1759,11 +1913,7 @@ const useGameStore = create<GameState>((set, get) => ({
             }
         };
     }),
-    dimensionChunks: {
-        overworld: { chunks: {}, lightSources: {}, chunkVersions: {}, generatedChunks: new Set() },
-        nether: { chunks: {}, lightSources: {}, chunkVersions: {}, generatedChunks: new Set() },
-        end: { chunks: {}, lightSources: {}, chunkVersions: {}, generatedChunks: new Set() }
-    },
+    dimensionChunks: emptyDimensionChunks(),
     dragonDefeated: false,
     setDragonDefeated: (v) => set({ dragonDefeated: v }),
 
@@ -1772,16 +1922,17 @@ const useGameStore = create<GameState>((set, get) => ({
         const s = get();
         // Keep inventory as (number | null | SavedSlot)[] for backward compat
         const inventorySave = s.inventory.map(slot => slot.id === 0 ? null : slot);
-        const hotbarSave = s.hotbar.map(slot => slot.id === 0 ? null : slot).map(s => s || { id: 0, count: 0 }); // guarantee no nulls if typed strict, but we can save exactly as is. Actually storage expects SavedSlot
 
         const state: PlayerSaveState = {
             pos: s.playerPos,
-            rot: [0, 0], // Optional, can add pitch/yaw later
+            rot: s.playerRot,
             inventory: inventorySave as any,
             hotbar: s.hotbar as any,
             armor: s.armor as any,
             chests: s.chests as any,
             health: s.health,
+            hunger: s.hunger,
+            saturation: s.saturation,
             dayTime: s.dayTime,
             dimension: s.dimension,
             seed: s.worldSeed,
@@ -1794,6 +1945,23 @@ const useGameStore = create<GameState>((set, get) => ({
     loadWorldFromStorage: async () => {
         const state = loadPlayerState();
         if (state) {
+            const current = get();
+            const loadedHunger = typeof state.hunger === 'number' && Number.isFinite(state.hunger)
+                ? Math.max(0, Math.min(current.maxHunger, state.hunger))
+                : current.maxHunger;
+            const loadedSaturation = typeof state.saturation === 'number' && Number.isFinite(state.saturation)
+                ? Math.max(0, Math.min(loadedHunger, state.saturation))
+                : Math.min(5, loadedHunger);
+            const loadedRotation: [number, number] =
+                Array.isArray(state.rot) &&
+                state.rot.length === 2 &&
+                typeof state.rot[0] === 'number' &&
+                Number.isFinite(state.rot[0]) &&
+                typeof state.rot[1] === 'number' &&
+                Number.isFinite(state.rot[1])
+                    ? [state.rot[0], state.rot[1]]
+                    : [0, 0];
+
             // Inventory translation (null index format to InventorySlot format)
             const loadedInventory = state.inventory.map(item => {
                 if (item === null) return emptySlot();
@@ -1816,11 +1984,14 @@ const useGameStore = create<GameState>((set, get) => ({
 
             set({
                 playerPos: state.pos,
+                playerRot: loadedRotation,
                 inventory: loadedInventory,
                 hotbar: loadedHotbar,
                 armor: loadedArmor,
                 chests: loadedChests,
                 health: state.health,
+                hunger: loadedHunger,
+                saturation: loadedSaturation,
                 dayTime: Math.min(Math.max(state.dayTime, 0), 1) || 0,
                 dimension: state.dimension,
                 worldSeed: state.seed,

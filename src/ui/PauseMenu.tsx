@@ -7,8 +7,10 @@ import useGameStore from '../store/gameStore';
 import type { GameMode, Difficulty } from '../store/gameStore';
 import { exportWorldToFile } from '../core/storage';
 import { safeRequestPointerLock } from '../core/pointerLock';
+import { useTranslation } from '../i18n/localization';
 
 const PauseMenu: React.FC = () => {
+    const t = useTranslation();
     const isPaused = useGameStore((s) => s.isPaused);
     const setPaused = useGameStore((s) => s.setPaused);
     const activeOverlay = useGameStore((s) => s.activeOverlay);
@@ -20,6 +22,7 @@ const PauseMenu: React.FC = () => {
     const setLocked = useGameStore((s) => s.setLocked);
     const screen = useGameStore((s) => s.screen);
     const playerName = useGameStore((s) => s.playerName);
+    const isMobile = useGameStore((s) => s.isMobile);
 
     const [lanActive, setLanActive] = useState(false);
     const [lanId, setLanId] = useState('');
@@ -30,18 +33,23 @@ const PauseMenu: React.FC = () => {
         if (activeOverlay !== 'none' && activeOverlay !== 'pause') return;
 
         e.preventDefault();
+        e.stopImmediatePropagation();
         if (!isPaused) {
             setPaused(true);
             setLocked(false);
             document.exitPointerLock?.();
         } else {
-            safeRequestPointerLock(0);
+            setLocked(false);
+            setPaused(false);
+            if (!isMobile && !(navigator.getGamepads?.().some((gamepad) => gamepad?.connected) ?? false)) {
+                safeRequestPointerLock(0);
+            }
         }
-    }, [isPaused, setPaused, setLocked, activeOverlay, screen]);
+    }, [isPaused, setPaused, setLocked, activeOverlay, screen, isMobile]);
 
     useEffect(() => {
-        window.addEventListener('keydown', handleEscape);
-        return () => window.removeEventListener('keydown', handleEscape);
+        window.addEventListener('keydown', handleEscape, true);
+        return () => window.removeEventListener('keydown', handleEscape, true);
     }, [handleEscape]);
 
     if (!isPaused || activeOverlay !== 'pause') return null;
@@ -58,7 +66,12 @@ const PauseMenu: React.FC = () => {
     };
 
     const resume = () => {
-        // Keep the pause menu open until PointerLockControls confirms the lock.
+        const hasGamepad = navigator.getGamepads?.().some((gamepad) => gamepad?.connected) ?? false;
+        setLocked(false);
+        setPaused(false);
+        if (isMobile || hasGamepad) {
+            return;
+        }
         safeRequestPointerLock(0);
     };
 
@@ -79,9 +92,9 @@ const PauseMenu: React.FC = () => {
     return (
         <div className="pause-overlay">
             <div className="pause-panel">
-                <h2>⏸ Gra Wstrzymana</h2>
+                <h2>⏸ {t('pause.title')}</h2>
 
-                <button className="mc-btn primary" onClick={resume}>▶ Wznów Grę</button>
+                <button className="mc-btn primary" onClick={resume}>▶ {t('pause.resume')}</button>
 
                 {/* LAN / WAN Hosting */}
                 <div style={{ margin: '12px 0', borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 12 }}>
@@ -124,7 +137,7 @@ const PauseMenu: React.FC = () => {
 
                 <div className="settings-compact">
                     <div className="setting-row">
-                        <span>Zasięg: <strong>{settings.renderDistance}</strong> {settings.renderDistance > 12 && <span style={{ color: '#fa0', fontSize: '0.8em' }}>(Zalecane. max 12)</span>}</span>
+                        <span>Zasięg: <strong>{settings.renderDistance}</strong> <span style={{ color: '#aaa', fontSize: '0.8em' }}>(daleki teren używa uproszczonego LOD)</span></span>
                         <input type="range" min={2} max={32} value={settings.renderDistance}
                             onChange={(e) => updateSettings({ renderDistance: +e.target.value })} className="mc-slider" />
                     </div>
@@ -192,6 +205,11 @@ const PauseMenu: React.FC = () => {
                         <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
                             <input type="checkbox" checked={settings.showFps} onChange={(e) => updateSettings({ showFps: e.target.checked })} />
                             FPS
+                        </label>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={settings.showTouchControlsOnDesktop}
+                                onChange={(e) => updateSettings({ showTouchControlsOnDesktop: e.target.checked })} />
+                            {t('settings.touch_controls_desktop')}
                         </label>
                     </div>
                     <div className="setting-row">

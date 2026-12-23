@@ -113,7 +113,8 @@ const WeatherParticles: React.FC = () => {
         const [px, py, pz] = useGameStore.getState().playerPos;
         const dt = Math.min(updateAccumulator.current, 0.1);
         updateAccumulator.current = 0;
-        const activeCount = Math.floor(count * Math.min(1, intensity));
+        const safeIntensity = Number.isFinite(intensity) ? THREE.MathUtils.clamp(intensity, 0, 1) : 0;
+        const activeCount = Math.floor(count * safeIntensity);
 
         for (let i = 0; i < activeCount; i++) {
             // Vertical fall

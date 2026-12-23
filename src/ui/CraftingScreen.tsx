@@ -87,6 +87,7 @@ const CraftingScreen: React.FC = () => {
     const craftItem = () => {
         if (!craftResult) return;
         playSound('craft');
+        const maxStack = BLOCK_DATA[craftResult.result]?.stackSize ?? 64;
 
         // Consume ingredients
         const newGrid = [...craftingGrid];
@@ -103,7 +104,7 @@ const CraftingScreen: React.FC = () => {
         const s = useGameStore.getState();
         if (!s.cursorItem) {
             s.setCursorItem({ id: craftResult.result, count: craftResult.count });
-        } else if (s.cursorItem.id === craftResult.result && s.cursorItem.count + craftResult.count <= 64) {
+        } else if (s.cursorItem.id === craftResult.result && s.cursorItem.count + craftResult.count <= maxStack) {
             s.setCursorItem({ ...s.cursorItem, count: s.cursorItem.count + craftResult.count });
         } else {
             s.addItem(craftResult.result, craftResult.count);
@@ -116,6 +117,7 @@ const CraftingScreen: React.FC = () => {
         const slot = newGrid[index];
 
         if (cursorItem) {
+            const maxStack = BLOCK_DATA[cursorItem.id]?.stackSize ?? 64;
             if (slot.id === 0) {
                 // Place 1 from cursor
                 newGrid[index] = { id: cursorItem.id, count: 1, durability: cursorItem.durability };
@@ -124,7 +126,7 @@ const CraftingScreen: React.FC = () => {
                     const newCursor = { ...cursorItem, count: cursorItem.count - 1 };
                     setCursorItem(newCursor.count > 0 ? newCursor : null);
                 }
-            } else if (slot.id === cursorItem.id && slot.count < 64) {
+            } else if (slot.id === cursorItem.id && slot.count < maxStack) {
                 // Add 1 to stack
                 newGrid[index] = { ...slot, count: slot.count + 1 };
                 setCraftingGrid(newGrid);
