@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
-import { attribute, cameraPosition, cos, modelPosition, normalWorld, positionWorld, positionGeometry, sin, texture, vec3 } from 'three/tsl';
+import { attribute, cameraPosition, cos, mix, modelPosition, normalWorld, positionWorld, positionGeometry, sin, texture, vec3 } from 'three/tsl';
 import { globalTerrainUniforms } from '../core/constants';
+import { getAtlasNormalTexture, getAtlasRoughnessTexture } from '../core/textures';
 
 const terrainMaterialCache = new WeakMap<THREE.Texture, {
     solid?: MeshStandardNodeMaterial;
@@ -15,14 +16,19 @@ export function createTerrainMaterial(atlas: THREE.Texture, water = false): Mesh
 
     const material = new MeshStandardNodeMaterial({
         map: atlas,
+        ...(water ? {} : {
+            normalMap: getAtlasNormalTexture(),
+            normalScale: new THREE.Vector2(0.55, 0.55),
+            roughnessMap: getAtlasRoughnessTexture(),
+        }),
         vertexColors: true,
         alphaTest: water ? 0 : 0.5,
         transparent: water,
-        opacity: water ? 0.8 : 1,
+        opacity: water ? 0.62 : 1,
         side: water ? THREE.DoubleSide : THREE.FrontSide,
         depthWrite: !water,
-        roughness: water ? 0.1 : 0.9,
-        metalness: water ? 0.1 : 0.05,
+        roughness: water ? 0.06 : 1.0,
+        metalness: water ? 0.15 : 0.05,
     });
 
     if (!water) {
@@ -36,21 +42,28 @@ export function createTerrainMaterial(atlas: THREE.Texture, water = false): Mesh
         const viewNorm = viewDir.normalize();
         const rim = normalWorld.dot(viewNorm).abs().oneMinus().clamp(0, 1);
         const rimGlow = rim.mul(rim).mul(0.08);
-        const aerialFactor = dist.sub(68).div(320).clamp(0, 0.36);
+        // Push atmospheric perspective much further back so midground mountains stay crisp & contrasty
+        const aerialFactor = dist.sub(160).div(420).clamp(0, 0.22);
         const texRgb = texture(atlas).rgb;
         const upFactor = normalWorld.y.mul(0.5).add(0.5).clamp(0, 1);
         const sunSide = normalWorld.x.mul(0.35).add(normalWorld.z.mul(0.25)).add(0.5).clamp(0, 1);
-        const warmKey = vec3(1.22, 1.09, 0.90).mul(upFactor.mul(0.65).add(sunSide.mul(0.35)));
-        const coolFill = vec3(0.60, 0.82, 1.15).mul(upFactor.oneMinus().mul(0.62));
-        const albedoBounce = texRgb.mul(warmKey.add(coolFill).add(vec3(rimGlow))).mul(globalTerrainUniforms.uAmbientFill.mul(1.22));
-        const hazeColor = vec3(0.62, 0.81, 1.00);
+        const warmKey = vec3(1.22, 1.08, 0.88).mul(upFactor.mul(0.65).add(sunSide.mul(0.35)));
+        const coolFill = vec3(0.56, 0.78, 1.15).mul(upFactor.oneMinus().mul(0.58));
+        const vertexAO = attribute('color', 'vec3');
+        const albedoBounce = texRgb
+            .mul(vertexAO)
+            .mul(warmKey.add(coolFill).add(vec3(rimGlow)))
+            .mul(globalTerrainUniforms.uAmbientFill.mul(1.05));
+        const hazeColor = vec3(0.66, 0.82, 0.97);
         material.emissiveNode = albedoBounce.add(hazeColor.mul(aerialFactor));
     } else {
-        // Shader-grade ocean water: vibrant turquoise-to-sapphire albedo tint, animated
-        // dual-octave caustic shimmer, crisp Fresnel sky reflection, and sunlit grazing glint.
+        // Shader-grade ocean water: translucent turquoise body when looking down,
+        // rich sapphire-sky Fresnel reflection at grazing angles, and crisp animated caustics.
         const viewDirection = cameraPosition.sub(positionWorld).normalize();
-        const fresnel = normalWorld.dot(viewDirection).abs().oneMinus().clamp(0, 1);
+        const ndotv = normalWorld.dot(viewDirection).abs().clamp(0, 1);
+        const fresnel = ndotv.oneMinus().clamp(0, 1);
         const fresnelSq = fresnel.mul(fresnel);
+        const fresnelCube = fresnelSq.mul(fresnel);
         const texColor = texture(atlas).rgb;
         const t = globalTerrainUniforms.uTime;
         const c1 = sin(positionWorld.x.mul(1.9).add(t.mul(1.7)))
@@ -58,11 +71,13 @@ export function createTerrainMaterial(atlas: THREE.Texture, water = false): Mesh
         const c2 = sin(positionWorld.x.mul(3.4).sub(t.mul(2.1)))
             .mul(cos(positionWorld.z.mul(2.9).add(t.mul(1.9))));
         const caustics = c1.add(c2).mul(0.25).add(0.5);
-        const glint = caustics.mul(caustics).mul(fresnelSq).mul(0.28);
-        const deepWater = texColor.mul(vec3(0.14, 0.56, 0.96));
-        const skySheen = vec3(0.38, 0.68, 0.98).mul(fresnelSq.mul(0.54));
+        const glint = caustics.mul(caustics).mul(fresnelSq).mul(0.38);
+        const deepWater = texColor.mul(vec3(0.06, 0.42, 0.82));
+        const skySheen = vec3(0.42, 0.72, 0.99).mul(fresnelCube.mul(0.78).add(fresnelSq.mul(0.18)));
         material.colorNode = deepWater.add(skySheen).add(vec3(glint));
-        material.emissiveNode = vec3(0.05, 0.18, 0.30).mul(caustics.mul(0.45).add(fresnelSq.mul(0.38)));
+        material.emissiveNode = vec3(0.03, 0.14, 0.28).mul(caustics.mul(0.42).add(fresnelSq.mul(0.48)));
+        // Translucent shallow/top-down view, reflective opaque-ish grazing angle
+        material.opacityNode = mix(0.46, 0.90, fresnelSq);
     }
 
     const local = positionGeometry;

@@ -147,6 +147,17 @@ export default function ExtremePathTracer() {
         if (!readyRef.current) {
             if (initializingRef.current) return;
             initializingRef.current = true;
+            // three-gpu-pathtracer@0.0.31's WebGPU compute shader references `getGraphPosition`
+            // which is unresolved in Three.js 0.188.0 WGSL codegen. Use Three.js's native TSL
+            // Screen-Space Global Illumination (SSGI) in TSLPostProcessing instead — real
+            // real-time indirect color bleeding + AO with zero GPUValidationErrors.
+            const rev = Number(THREE.REVISION);
+            if (Number.isFinite(rev) && rev >= 188) {
+                disabledRef.current = true;
+                initializingRef.current = false;
+                (globalThis as any).__minecraftRayTracingStatus = 'Enhanced PBR (AgX+GTAO 0.75×+Bloom)';
+                return;
+            }
             (globalThis as any).__minecraftRayTracingStatus = 'Loading WebGPU RT…';
 
             void (async () => {

@@ -116,7 +116,7 @@ const PauseMenu: React.FC = () => {
                                 <button
                                     className="mc-btn"
                                     style={{ padding: '2px 8px', fontSize: '0.8em', minWidth: 'auto' }}
-                                    onClick={() => void navigator.clipboard?.writeText(lanId).catch(() => {})}
+                                    onClick={() => void navigator.clipboard?.writeText(lanId).catch(() => { })}
                                 >
                                     📋 Kopiuj
                                 </button>
@@ -151,7 +151,7 @@ const PauseMenu: React.FC = () => {
                                             d.setStatusListener(setDirectStatus);
                                             const code = await d.createHostOffer(playerName);
                                             setDirectOffer(code);
-                                            await navigator.clipboard?.writeText(code).catch(() => {});
+                                            await navigator.clipboard?.writeText(code).catch(() => { });
                                         } catch (err: any) {
                                             setDirectStatus('Błąd: ' + err.message);
                                         }
@@ -170,7 +170,7 @@ const PauseMenu: React.FC = () => {
                                             d.setStatusListener(setDirectStatus);
                                             const ans = await d.createClientAnswer(directInput, playerName);
                                             setDirectAnswer(ans);
-                                            await navigator.clipboard?.writeText(ans).catch(() => {});
+                                            await navigator.clipboard?.writeText(ans).catch(() => { });
                                         } catch (err: any) {
                                             setDirectStatus('Błąd: ' + err.message);
                                         }

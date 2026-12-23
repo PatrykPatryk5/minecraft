@@ -1980,11 +1980,11 @@ const useGameStore = create<GameState>((set, get) => ({
                 : Math.min(5, loadedHunger);
             const loadedRotation: [number, number] =
                 Array.isArray(state.rot) &&
-                state.rot.length === 2 &&
-                typeof state.rot[0] === 'number' &&
-                Number.isFinite(state.rot[0]) &&
-                typeof state.rot[1] === 'number' &&
-                Number.isFinite(state.rot[1])
+                    state.rot.length === 2 &&
+                    typeof state.rot[0] === 'number' &&
+                    Number.isFinite(state.rot[0]) &&
+                    typeof state.rot[1] === 'number' &&
+                    Number.isFinite(state.rot[1])
                     ? [state.rot[0], state.rot[1]]
                     : [0, 0];
 

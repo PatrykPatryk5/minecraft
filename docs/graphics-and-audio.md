@@ -10,23 +10,22 @@ Wszystkie ustawienia renderera, cieni, tekstur, chmur, cząsteczek i ray tracing
 |---|---|---|---|---|---|---|
 | **`potato`** | Maksymalna płynność na słabym sprzęcie | Wyłączone | Wyłączone | `1×` | `900` | Wyłączony |
 | **`fast`** | Zbalansowana wydajność | Podstawowe | Włączone | `2×` | Szybkie | Wyłączony |
-| **`fancy`** | Domyślna wysoka jakość | Dynamiczne | Włączone | `4×` | Rozszerzone | Wyłączony |
-| **`fabulous`** | Ulepszone oświetlenie i detale | Wysoka rozdzielczość (`2048²`) | Włączone (3 warstwy) | `8×` | Gęste | Wyłączony |
-| **`extreme`** | Najwyższa jakość + adaptacyjny WebGPU RT | Ultra (`4096²`) | Włączone (3 warstwy) | `16×` | do `9000` | **Aktywny** (`three-gpu-pathtracer`) |
+| **`fancy`** | Domyślna wysoka jakość | Dynamiczne (`2048²`) | Włączone | `4×` | `3800` | `ACES` + `Bloom` |
+| **`fabulous`** | Ulepszone oświetlenie i detale | Wysoka rozdzielczość (`2048²`) | Włączone (3 warstwy) | `8×` | `6500` | `AgX` + `Bloom` + `GTAO (0.5×)` |
+| **`extreme`** | Najwyższa jakość + Native WebGPU GI | Ultra (`4096²`) | Włączone (3 warstwy) | `16×` | `9000` | **`AgX` + `Bloom` + `SSGI` (Native WebGPU)** |
 
 ---
 
-## Adaptacyjny Path Tracing (`ExtremePathTracer.tsx`)
+## TSL Post-Processing (`TSLPostProcessing.tsx`) i Path Tracing (`ExtremePathTracer.tsx`)
 
-Plik: [`src/effects/ExtremePathTracer.tsx`](../src/effects/ExtremePathTracer.tsx) · Biblioteka: `three-gpu-pathtracer@0.0.31`
+Pliki: [`src/effects/TSLPostProcessing.tsx`](../src/effects/TSLPostProcessing.tsx), [`src/effects/ExtremePathTracer.tsx`](../src/effects/ExtremePathTracer.tsx)
 
-Aby uniknąć spadków FPS i przeciążenia pamięci podczas ruchu oraz streamowania chunków (np. przy budowie BVH), path tracer działa adaptacyjnie:
-- **Tryb ruchu / ładowania chunków**: szybki rasteryzowany shader Enhanced PBR.
-- **Przełączenie na RT**: dopiero po `1200 ms` bezruchu kamery (`IDLE_BEFORE_RT_MS`) i `1500 ms` od ostatniej zmiany chunków (`CHUNK_SETTLE_MS`).
-- **Ochrona pamięci**: bezpieczny próg `MAX_SAFE_HEAP_MB = 1200` MB.
-- **Bezpiecznik `0 spp`**: jeśli path tracer nie wygeneruje żadnej próbki przez `> 2.5 s`, automatycznie wraca do rasteryzacji.
-- `filterGlossyFactor = 0.35`, kontrolowane odbicia (`rtBounces`) i skala rozdzielczości (`rtRenderScale`).
-- Szybkie przełączanie w grze: `/rt on` / `/rt off`.
+- Wykorzystuje natywne **`RenderPipeline`** z `three/webgpu` (Three.js `0.188.0`) zamiast przestarzałego `PostProcessing`.
+- **`fancy`**: `ACESFilmicToneMapping` + subtelny `BloomNode` (`strength = 0.14`, `threshold = 0.92`).
+- **`fabulous`**: `AgXToneMapping` (`exposure = 1.20`) + `BloomNode` (`0.18`) + półrozdzielczościowy `GTAONode` (`0.5×`, `samples = 6`).
+- **`extreme`**: `AgXToneMapping` (`exposure = 1.26`) + `BloomNode` (`0.22`) + natywny **`SSGINode`** (Screen-Space Global Illumination — wielokrotne odbicie kolorów i cienie kontaktowe w czasie rzeczywistym).
+- `ExtremePathTracer.tsx` wykrywa znaną niezgodność `three-gpu-pathtracer@0.0.31/webgpu` z Three.js `0.188.0` (`getGraphPosition` WGSL error) i bezbłędnie przełącza profil `extreme` na natywny **WebGPU SSGI** (zero `GPUValidationError` i pełna płynność).
+- `potato` i `fast` całkowicie pomijają post-processing (`0` narzutu).
 
 ---
 
@@ -35,13 +34,16 @@ Aby uniknąć spadków FPS i przeciążenia pamięci podczas ruchu oraz streamow
 Wszystkie główne efekty nieba, chmur, wody i terenu są wykonywane na GPU przez **Three.js Shading Language (TSL)** dla WebGPU/WebGL:
 
 - **Teren ([`src/world/terrainMaterial.ts`](../src/world/terrainMaterial.ts))**:
-  - Inspirowane shaderami BSL odbicie światła pośredniego zgodne z albedo (`warmKey` + `coolFill`).
+  - Inspirowane shaderami BSL odbicie światła pośredniego zgodne z albedo (`warmKey` + `coolFill`) i zintegrowanym **Vertex AO** (`attribute('color', 'vec3')`).
+  - Proceduralne **`normalMap`** (`normalScale = 0.55`) i **`roughnessMap`** generowane z luminancji atlasu.
   - Subtelny **rim-light krawędziowy** zależny od kąta widzenia.
-  - Perspektywa atmosferyczna / mgła horyzontu (`vec3(0.62, 0.81, 1.00)`).
-  - Woda z dwuoktawową kaustyką i odbiciem nieba Fresnela.
+  - Perspektywa atmosferyczna dopiero od `160` bloków (`aerialFactor` max `0.22`) — czyste, kontrastowe góry w tle.
+  - Półprzezroczysta woda (`opacityNode = mix(0.46, 0.90, fresnelSq)`) z dwuoktawową kaustyką i mocnym odbiciem nieba Fresnela.
 - **Chmury wolumetryczne ([`src/environment/Clouds.tsx`](../src/environment/Clouds.tsx))**:
-  - 3 warstwy shaderowe (`Y = 148, 172, 206`), tylko **6 trójkątów łącznie** (zamiast ~25 tys. instancjonowanych sześcianów), zerowy koszt CPU.
+  - 3 warstwy shaderowe (`Y = 148, 172, 206`), 4-oktawowe fBM, ostre sylwetki (`smoothstep(density, density + 0.08)`), **Fake Sun Scattering** (`sunSlope`) i ciepłe krawędzie — tylko **6 trójkątów łącznie**.
 - **Niebo i cykl dnia/nocy ([`src/environment/DayNightCycle.tsx`](../src/environment/DayNightCycle.tsx))**:
+  - Ciepłe światło kluczowe słońca (`#ffe5b8`, intensywność do `2.95`), chłodne cienie (`#8db8ff`, `0.14–0.16`), `HemisphereLight` (`#8db8ff` / `#3c4a38`).
+  - Mgła zrównana dokładnie z kolorem horyzontu nieba (`68%` → `105%` zasięgu).
   - Gradient Rayleigha liczony na GPU (`skyUniforms.zenith` / `skyUniforms.horizon`), addytywne halo słońca, cienie `2048`/`4096`.
 - **Powierzchnia wody i lawy ([`src/environment/WaterSurface.tsx`](../src/environment/WaterSurface.tsx))**:
   - Przeniesiona w całości na GPU TSL (brak pętli po wierzchołkach na CPU), ograniczony promień skanowania (`MAX_SURFACE_SCAN_RADIUS = 12`).
@@ -54,6 +56,7 @@ Wszystkie główne efekty nieba, chmur, wody i terenu są wykonywane na GPU prze
 ## Atlas tekstur (`src/core/textures.ts`)
 
 - Proceduralny atlas generowany kodem z nakładaniem tekstur z aktywnych modów.
+- **Proceduralne mapy PBR**: `getAtlasNormalTexture()` (gradient luminancji Sobela, `normalStrength = 2.2`) oraz `getAtlasRoughnessTexture()` (`0.42–0.98`) w `THREE.NoColorSpace`, automatycznie odświeżane po nałożeniu tekstur modów.
 - `magFilter = THREE.NearestFilter`, `minFilter = THREE.NearestMipmapLinearFilter` — ostre piksele przy zachowaniu płynnego mipmappingu w oddali.
 - Anizotropia skalowana dynamicznie od `1×` (`potato`) do `16×` (`extreme`).
 - `THREE.Cache.enabled = true` w [`src/main.tsx`](../src/main.tsx).

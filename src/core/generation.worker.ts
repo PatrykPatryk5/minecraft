@@ -569,9 +569,13 @@ export class TerrainWorker {
 
         const isOccludingAt = (x: number, y: number, z: number): boolean => {
             const raw = getBlockAt(x, y, z);
+            if (raw === 0 || raw === 0x7FFF) return false;
             const id = raw & 0x0FFF;
             return id > 0 && !isTransparent(id);
         };
+
+        // Classic Minecraft smooth lighting AO attenuation curve (0 = unoccluded, 3 = full corner)
+        const AO_CURVE = [1.0, 0.74, 0.54, 0.34];
 
         // Scan backwards from the top so we break on the very first non-air block.
         for (let i = chunkData.length - 1; i >= 0; i--) {
@@ -647,25 +651,25 @@ export class TerrainWorker {
 
                             if (useAO && !isLiquidBlock) {
                                 const ox = corner[0] * 2 - 1, oy = corner[1] * 2 - 1, oz = corner[2] * 2 - 1;
-                                let aoLevel = 0;
+                                let s1 = false;
+                                let s2 = false;
+                                let c = false;
                                 if (dx !== 0) {
-                                    const s1 = isOccludingAt(lx + dx, y + corner[1], lz + oz);
-                                    const s2 = isOccludingAt(lx + dx, y + oy, lz + corner[2]);
-                                    const c = isOccludingAt(lx + dx, y + oy, lz + oz);
-                                    aoLevel = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s1 && s2 ? 1 : c ? 1 : 0);
+                                    s1 = isOccludingAt(lx + dx, y, lz + oz);
+                                    s2 = isOccludingAt(lx + dx, y + oy, lz);
+                                    c = isOccludingAt(lx + dx, y + oy, lz + oz);
                                 } else if (dy !== 0) {
-                                    const s1 = isOccludingAt(lx + ox, y + dy, lz + corner[2]);
-                                    const s2 = isOccludingAt(lx + corner[0], y + dy, lz + oz);
-                                    const c = isOccludingAt(lx + ox, y + dy, lz + oz);
-                                    aoLevel = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s1 && s2 ? 1 : c ? 1 : 0);
+                                    s1 = isOccludingAt(lx + ox, y + dy, lz);
+                                    s2 = isOccludingAt(lx, y + dy, lz + oz);
+                                    c = isOccludingAt(lx + ox, y + dy, lz + oz);
                                 } else {
-                                    const s1 = isOccludingAt(lx + ox, y + corner[1], lz + dz);
-                                    const s2 = isOccludingAt(lx + corner[0], y + oy, lz + dz);
-                                    const c = isOccludingAt(lx + ox, y + oy, lz + dz);
-                                    aoLevel = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (s1 && s2 ? 1 : c ? 1 : 0);
+                                    s1 = isOccludingAt(lx + ox, y, lz + dz);
+                                    s2 = isOccludingAt(lx, y + oy, lz + dz);
+                                    c = isOccludingAt(lx + ox, y + oy, lz + dz);
                                 }
+                                const aoLevel = (s1 && s2) ? 3 : ((s1 ? 1 : 0) + (s2 ? 1 : 0) + (c ? 1 : 0));
                                 cornerAO[i] = aoLevel;
-                                cornerB[i] = (1.0 - aoLevel * 0.16) * directionalShade;
+                                cornerB[i] = AO_CURVE[aoLevel] * directionalShade;
                             } else {
                                 cornerAO[i] = 0;
                                 cornerB[i] = directionalShade;

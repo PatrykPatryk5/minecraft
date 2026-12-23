@@ -8,7 +8,18 @@ Wszystkie istotne zmiany w projekcie **Minecraft R3F** (Made by **MUZYKANT TEAM*
 
 ### ✨ Nowe funkcje
 - **5 ujednoliconych profili graficznych** (`src/core/graphicsProfiles.ts`): `potato`, `fast`, `fancy`, `fabulous` oraz `extreme`.
-- **Adaptacyjny WebGPU Path Tracing** (`src/effects/ExtremePathTracer.tsx`, `three-gpu-pathtracer@0.0.31`) w profilu `extreme` — z aktywacją po bezruchu kamery, ochroną pamięci (`MAX_SAFE_HEAP_MB = 1200`), bezpiecznikiem `0 spp` i ochroną przed wyciekiem przy odmontowaniu.
+- **TSL Post-Processing (`src/effects/TSLPostProcessing.tsx`, `RenderPipeline`)**:
+  - `fancy`: `ACES` + subtelny `Bloom`.
+  - `fabulous`: `AgX` (`exposure = 1.20`) + `Bloom` + `GTAO (0.5×)`.
+  - `extreme`: `AgX` (`exposure = 1.26`) + `Bloom` + natywny **WebGPU `SSGI`** (real-time global illumination & color bleeding, bez błędów WGSL).
+- **Proceduralne mapy PBR (`src/core/textures.ts`)**: `getAtlasNormalTexture()` i `getAtlasRoughnessTexture()` generowane z gradientu jasności atlasu albedo i podpięte do `terrainMaterial.ts`.
+- **Naprawione i ulepszone Vertex AO** (`src/core/generation.worker.ts` + `src/world/terrainMaterial.ts`): dokładne próbkowanie sąsiadów, krzywa `AO_CURVE = [1.0, 0.74, 0.54, 0.34]`, poprawka granicy świata `0x7FFF` oraz integracja `vertexAO` z `emissiveNode`.
+- **Ulepszenia shaderów BSL**:
+  - Mocniejszy kontrast dnia: ciepłe słońce `#ffe5b8` (`2.95`), chłodne cienie `#8db8ff` (`0.14–0.16`), `HemisphereLight` (`#8db8ff` / `#3c4a38`).
+  - 4-oktawowe chmury TSL (`smoothstep` `density + 0.08`) z **Fake Sun Scattering**.
+  - Półprzezroczysta, refleksyjna woda (`opacityNode = mix(0.46, 0.90, fresnelSq)`).
+  - Mgła horyzontu dopasowana do nieba (`68%` → `105%`), `aerialFactor` od `160` bloków.
+- **Adaptacyjny WebGPU Path Tracing** (`src/effects/ExtremePathTracer.tsx`) ze strażnikiem zgodności Three.js `0.188.0` (zero `GPUValidationError` z `getGraphPosition`).
 - **Shadery TSL (WebGPU/WebGL)**:
   - 3-warstwowe chmury wolumetryczne na GPU (`src/environment/Clouds.tsx`, 6 trójkątów łącznie).
   - Niebo z gradientem Rayleigha i addytywnym halo słońca (`src/environment/DayNightCycle.tsx`).

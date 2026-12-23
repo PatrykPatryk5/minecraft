@@ -36,22 +36,33 @@ function createVolumetricCloudMaterial(density: number, scale: number, speed: nu
     const px = positionWorld.x.mul(scale).add(t);
     const pz = positionWorld.z.mul(scale).add(t.mul(0.35));
 
-    // Multi-octave organic fBM-like field (pure GPU math, no texture fetch needed)
+    // Crisp multi-octave volumetric fBM field (pure GPU math, no texture fetch needed)
     const n1 = sin(px).mul(cos(pz));
-    const n2 = sin(px.mul(2.13).add(1.7)).mul(cos(pz.mul(1.87).sub(2.3))).mul(0.5);
-    const n3 = sin(px.mul(4.37).sub(0.9)).mul(cos(pz.mul(3.91).add(1.1))).mul(0.25);
-    const field = n1.add(n2).add(n3).mul(0.57).add(0.5);
+    const n2 = sin(px.mul(2.17).add(1.7)).mul(cos(pz.mul(1.91).sub(2.3))).mul(0.5);
+    const n3 = sin(px.mul(4.61).sub(0.9)).mul(cos(pz.mul(4.13).add(1.1))).mul(0.28);
+    const n4 = sin(px.mul(8.9).add(2.4)).mul(cos(pz.mul(7.7).sub(1.8))).mul(0.14);
+    const field = n1.add(n2).add(n3).add(n4).mul(0.54).add(0.5);
 
-    const alpha = smoothstep(float(density), float(density + 0.24), field).mul(0.78);
+    // Tighter smoothstep for crisp, modern cloud silhouettes instead of blurry fog blobs
+    const alpha = smoothstep(float(density), float(density + 0.08), field).mul(0.92);
 
-    // Distance fade in local plane space so clouds always melt smoothly into the horizon
-    // around the camera, no matter how far from (0, 0) the player travels.
+    // Fake Sun Scattering + normal-gradient self-shadowing:
+    // sample slightly offset toward the sun direction to carve bright sunlit edges & cool bases
+    const sPx = px.add(0.28);
+    const sPz = pz.add(0.22);
+    const sunSample = sin(sPx).mul(cos(sPz))
+        .add(sin(sPx.mul(2.17).add(1.7)).mul(cos(sPz.mul(1.91).sub(2.3))).mul(0.5))
+        .mul(0.54).add(0.5);
+    const sunSlope = field.sub(sunSample).mul(2.8).add(0.5).clamp(0, 1);
+
+    // Distance fade in local plane space so clouds melt smoothly into the horizon
     const dist = positionLocal.xz.length();
     const horizonFade = smoothstep(float(CLOUD_SPAN * 0.48), float(CLOUD_SPAN * 0.14), dist);
-    const lit = smoothstep(float(density + 0.04), float(density + 0.42), field);
-    const baseShade = vec3(0.72, 0.80, 0.92);
-    const sunRim = vec3(1.0, 0.97 - tintWarm * 0.08, 0.92 - tintWarm * 0.18);
-    mat.colorNode = mix(baseShade, sunRim, lit);
+    const densityShade = smoothstep(float(density + 0.01), float(density + 0.24), field);
+    const baseShade = vec3(0.58, 0.70, 0.88);
+    const sunLit = vec3(1.0, 0.96 - tintWarm * 0.06, 0.88 - tintWarm * 0.14);
+    const silverRim = vec3(1.05, 0.99, 0.90).mul(sunSlope.mul(0.35));
+    mat.colorNode = mix(baseShade, sunLit, densityShade.mul(0.65).add(sunSlope.mul(0.35))).add(silverRim.mul(alpha));
     mat.opacityNode = alpha.mul(horizonFade);
 
     return mat;

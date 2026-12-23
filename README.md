@@ -94,11 +94,11 @@
 |---|---|---|---|---|---|
 | `potato` | Off | Off | `1×` | `900` | Off |
 | `fast` | Podstawowe | On | `2×` | Niskie | Off |
-| `fancy` | Dynamiczne | On | `4×` | Średnie | Off |
-| `fabulous` | `2048²` | 3 warstwy | `8×` | Wysokie | Off |
-| **`extreme`** | **`4096²`** | **3 warstwy** | **`16×`** | **do `9000`** | **Adaptacyjny RT (`three-gpu-pathtracer`)** |
+| `fancy` | `2048²` | On | `4×` | `3800` | `ACES` + `Bloom` |
+| `fabulous` | `2048²` | 3 warstwy | `8×` | `6500` | `AgX` + `Bloom` + `GTAO (0.5×)` |
+| **`extreme`** | **`4096²`** | **3 warstwy** | **`16×`** | **`9000`** | **`AgX` + `Bloom` + Native WebGPU `SSGI`** |
 
-Shadery TSL obejmują wolumetryczne 3-warstwowe chmury (6 trójkątów łącznie), wodę i lawę na GPU, gradient nieba Rayleigha z halo słońca oraz BSL-inspirowane oświetlenie pośrednie i perspektywę atmosferyczną terenu. Szczegóły w [`docs/graphics-and-audio.md`](./docs/graphics-and-audio.md).
+Shadery TSL obejmują 4-oktawowe chmury wolumetryczne z **Fake Sun Scattering** (6 trójkątów łącznie), półprzezroczystą wodę Fresnela na GPU, kontrastowe światło BSL (`#ffe5b8` / `#8db8ff`), proceduralne mapy **normal + roughness**, naprawione **Vertex AO** oraz mgłę zrównaną z horyzontem. Szczegóły w [`docs/graphics-and-audio.md`](./docs/graphics-and-audio.md).
 
 ---
 
@@ -140,7 +140,7 @@ minecraft2/
     ├── world/                  # World.tsx, Chunk.tsx, terrainMaterial.ts
     ├── environment/            # Clouds, DayNightCycle, WaterSurface, Weather,
     │                           # TorchLights, HandheldLight, AnimatedChest, EnchantingTables
-    ├── effects/                # ExtremePathTracer.tsx, BlockParticles.tsx
+    ├── effects/                # TSLPostProcessing.tsx, ExtremePathTracer.tsx, BlockParticles.tsx
     ├── entities/               # Arrows, DroppedItems, EndCrystal, EnderDragon,
     │                           # FallingBlocks, Throwables, TNTPrimed
     ├── mobs/                   # MobSystem.ts, MobRenderer.tsx, pathfinding.ts

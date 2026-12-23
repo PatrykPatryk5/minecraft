@@ -2690,6 +2690,9 @@ interface AtlasUV {
 }
 
 let atlasTexture: THREE.CanvasTexture | null = null;
+let atlasNormalTexture: THREE.CanvasTexture | null = null;
+let atlasRoughnessTexture: THREE.CanvasTexture | null = null;
+let atlasPBRDirty = true;
 let atlasBlockSignature = '';
 const atlasUVs = new Map<string, AtlasUV>();
 const atlasSlots = new Map<string, { x: number; y: number }>();
@@ -2894,8 +2897,127 @@ export function getAtlasTexture(): THREE.CanvasTexture {
     atlasTexture.wrapS = THREE.ClampToEdgeWrapping;
     atlasTexture.wrapT = THREE.ClampToEdgeWrapping;
     atlasTexture.needsUpdate = true;
+    atlasPBRDirty = true;
 
     return atlasTexture;
+}
+
+/**
+ * Procedurally synthesize tangent-space Normal + Roughness maps directly from
+ * the albedo atlas canvas using luminance gradients (Sobel-like central diff).
+ * Regenerates lazily whenever the albedo atlas changes (e.g. mod overrides).
+ */
+function ensureAtlasPBRMaps(): { normal: THREE.CanvasTexture; roughness: THREE.CanvasTexture } {
+    const albedo = getAtlasTexture();
+    if (!atlasPBRDirty && atlasNormalTexture && atlasRoughnessTexture) {
+        return { normal: atlasNormalTexture, roughness: atlasRoughnessTexture };
+    }
+
+    const srcCanvas = albedo.image as HTMLCanvasElement;
+    const w = srcCanvas.width;
+    const h = srcCanvas.height;
+    const srcCtx = srcCanvas.getContext('2d');
+    if (!srcCtx) {
+        throw new Error('Could not read albedo atlas 2D context for PBR map generation.');
+    }
+
+    const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+    // Precompute luminance once for fast gradient sampling across the atlas
+    const lum = new Float32Array(w * h);
+    for (let i = 0, p = 0; i < w * h; i++, p += 4) {
+        const a = srcData[p + 3] / 255;
+        lum[i] = a > 0.05
+            ? (0.299 * srcData[p] + 0.587 * srcData[p + 1] + 0.114 * srcData[p + 2]) / 255
+            : 0.5;
+    }
+
+    const normCanvas = (atlasNormalTexture?.image as HTMLCanvasElement | undefined) ?? document.createElement('canvas');
+    if (normCanvas.width !== w || normCanvas.height !== h) {
+        normCanvas.width = w;
+        normCanvas.height = h;
+    }
+    const roughCanvas = (atlasRoughnessTexture?.image as HTMLCanvasElement | undefined) ?? document.createElement('canvas');
+    if (roughCanvas.width !== w || roughCanvas.height !== h) {
+        roughCanvas.width = w;
+        roughCanvas.height = h;
+    }
+
+    const normCtx = normCanvas.getContext('2d')!;
+    const roughCtx = roughCanvas.getContext('2d')!;
+    const normImg = normCtx.createImageData(w, h);
+    const roughImg = roughCtx.createImageData(w, h);
+    const nd = normImg.data;
+    const rd = roughImg.data;
+
+    const normalStrength = 2.2;
+    for (let y = 0; y < h; y++) {
+        const yUp = y > 0 ? y - 1 : 0;
+        const yDn = y < h - 1 ? y + 1 : h - 1;
+        const row = y * w;
+        const rowUp = yUp * w;
+        const rowDn = yDn * w;
+
+        for (let x = 0; x < w; x++) {
+            const xL = x > 0 ? x - 1 : 0;
+            const xR = x < w - 1 ? x + 1 : w - 1;
+            const idx = row + x;
+            const p = idx * 4;
+
+            const lL = lum[row + xL];
+            const lR = lum[row + xR];
+            const lU = lum[rowUp + x];
+            const lD = lum[rowDn + x];
+
+            // Central-difference height gradient -> tangent-space normal
+            const dx = (lL - lR) * normalStrength;
+            const dy = (lU - lD) * normalStrength;
+            const invLen = 1 / Math.sqrt(dx * dx + dy * dy + 1);
+            nd[p] = Math.round(((dx * invLen) * 0.5 + 0.5) * 255);
+            nd[p + 1] = Math.round(((dy * invLen) * 0.5 + 0.5) * 255);
+            nd[p + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
+            nd[p + 3] = 255;
+
+            // Roughness: crevices & high-contrast grain are rougher; bright flat pixels are slightly smoother
+            const gradMag = Math.min(1, Math.abs(lL - lR) + Math.abs(lU - lD));
+            const roughVal = Math.max(0.42, Math.min(0.98, 0.86 - lum[idx] * 0.24 + gradMag * 0.22));
+            const rv = Math.round(roughVal * 255);
+            rd[p] = rv;
+            rd[p + 1] = rv;
+            rd[p + 2] = rv;
+            rd[p + 3] = 255;
+        }
+    }
+
+    normCtx.putImageData(normImg, 0, 0);
+    roughCtx.putImageData(roughImg, 0, 0);
+
+    const configure = (tex: THREE.CanvasTexture) => {
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestMipmapLinearFilter;
+        tex.generateMipmaps = true;
+        tex.anisotropy = albedo.anisotropy;
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.needsUpdate = true;
+    };
+
+    if (!atlasNormalTexture) atlasNormalTexture = new THREE.CanvasTexture(normCanvas);
+    if (!atlasRoughnessTexture) atlasRoughnessTexture = new THREE.CanvasTexture(roughCanvas);
+    configure(atlasNormalTexture);
+    configure(atlasRoughnessTexture);
+    atlasPBRDirty = false;
+
+    return { normal: atlasNormalTexture, roughness: atlasRoughnessTexture };
+}
+
+export function getAtlasNormalTexture(): THREE.CanvasTexture {
+    return ensureAtlasPBRMaps().normal;
+}
+
+export function getAtlasRoughnessTexture(): THREE.CanvasTexture {
+    return ensureAtlasPBRMaps().roughness;
 }
 
 export function getAtlasUV(blockId: number, face: 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right'): AtlasUV {
@@ -2980,6 +3102,10 @@ export async function applyModTextureOverrides(overrides: ModTextureAsset[]): Pr
             extendAtlasSlotEdges(canvas, slot.x, slot.y);
         }
         texture.needsUpdate = true;
+        atlasPBRDirty = true;
+        if (atlasNormalTexture && atlasRoughnessTexture) {
+            ensureAtlasPBRMaps();
+        }
     } finally {
         for (const bitmap of bitmaps) bitmap.close();
     }

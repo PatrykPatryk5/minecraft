@@ -24,6 +24,7 @@ import SafeModule from './ui/SafeModule';
 import { getAtlasTexture } from './core/textures';
 import { createTerrainMaterial } from './world/terrainMaterial';
 import ExtremePathTracer from './effects/ExtremePathTracer';
+import TSLPostProcessing from './effects/TSLPostProcessing';
 import { getGraphicsProfile } from './core/graphicsProfiles';
 
 function TerrainShaderWarmup({ onProgress, onPrepared }: { onProgress: (progress: number) => void; onPrepared: () => void }) {
@@ -191,6 +192,7 @@ function SceneContent({ onInitialTerrainReady }: { onInitialTerrainReady: () => 
             <SafeModule name="HandheldLight"><HandheldLight /></SafeModule>
             <SafeModule name="EnchantingTables"><EnchantingTables /></SafeModule>
             <SafeModule name="BlockParticles"><BlockParticles /></SafeModule>
+            <SafeModule name="TSLPostProcessing"><TSLPostProcessing /></SafeModule>
             {graphics === 'extreme' && <SafeModule name="ExtremePathTracer"><ExtremePathTracer /></SafeModule>}
         </>
     );

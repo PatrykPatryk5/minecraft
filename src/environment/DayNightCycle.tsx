@@ -150,7 +150,7 @@ const DayNightCycle: React.FC = () => {
     const lastSkySignatureRef = useRef('');
 
     const sunColors = useMemo(() => ({
-        day: new THREE.Color('#fff6e2'),
+        day: new THREE.Color('#ffe5b8'),
         dawn: new THREE.Color('#ff8e3c'),
         moonlight: new THREE.Color('#8ba3cc'),
     }), []);
@@ -235,9 +235,9 @@ const DayNightCycle: React.FC = () => {
         const lowLightBoost = currentDim === 'overworld' ? (1 - daylight) * 0.32 : 0.18;
         gl.toneMappingExposure = baseExposure + lowLightBoost;
         const ambientFill = currentDim === 'overworld'
-            ? lerp(0.14, 0.02, daylight)
+            ? lerp(0.11, 0.015, daylight)
             : currentDim === 'nether' ? 0.07 : 0.09;
-        globalTerrainUniforms.uAmbientFill.value = ambientFill * brightnessMultiplier;
+        globalTerrainUniforms.uAmbientFill.value = ambientFill * (0.7 + brightness * 0.6);
         const isNight = daylight < 0.08;
         if (nightStarsRef.current) {
             nightStarsRef.current.visible = isNight && isOverworld;
@@ -286,9 +286,9 @@ const DayNightCycle: React.FC = () => {
             colorScratch.base.copy(sunColors.moonlight).lerp(sunColors.day, daylight);
             colorScratch.warm.copy(colorScratch.base).lerp(sunColors.dawn, twilight * 0.6);
             dirLightRef.current.color.copy(colorScratch.warm);
-            const weatherFactor = 1.0 - (weatherIntensity * 0.35);
-            const sunIntensity = lerp(0.1, 1.15, daylight) + twilight * 0.14;
-            dirLightRef.current.intensity = sunIntensity * weatherFactor * brightnessMultiplier;
+            const weatherFactor = 1.0 - (weatherIntensity * 0.45);
+            const sunIntensity = lerp(0.18, 2.2, daylight) + twilight * 0.35;
+            dirLightRef.current.intensity = sunIntensity * weatherFactor * (0.8 + brightness * 0.4);
         }
 
         if (ambLightRef.current) {
@@ -299,10 +299,9 @@ const DayNightCycle: React.FC = () => {
                 ambLightRef.current.intensity = 0.65 * brightnessMultiplier;
                 ambLightRef.current.color.set('#82739d');
             } else {
-                ambLightRef.current.intensity = lerp(0.42, 0.34, daylight) * brightnessMultiplier;
-                colorScratch.base.copy(sunColors.moonlight).lerp(sunColors.day, daylight);
-                colorScratch.base.lerp(sunColors.dawn, twilight * 0.18);
-                ambLightRef.current.color.copy(colorScratch.base);
+                // Cool, restrained shadow ambient so sunlit warm faces pop dramatically
+                ambLightRef.current.intensity = lerp(0.16, 0.14, daylight) * (0.7 + brightness * 0.6);
+                ambLightRef.current.color.set('#8db8ff');
             }
         }
 
@@ -316,30 +315,33 @@ const DayNightCycle: React.FC = () => {
                 hemiRef.current.groundColor.set('#34253e');
                 hemiRef.current.intensity = 0.1 * brightnessMultiplier;
             } else {
-                colorScratch.base.copy(sunColors.moonlight).lerp(sunColors.day, daylight);
-                hemiRef.current.color.copy(colorScratch.base);
-                hemiRef.current.groundColor.set('#63554e');
-                hemiRef.current.intensity = lerp(0.12, 0.14, daylight) * brightnessMultiplier;
+                hemiRef.current.color.set('#8db8ff');
+                hemiRef.current.groundColor.set('#3c4a38');
+                hemiRef.current.intensity = lerp(0.28, 0.46, daylight) * (0.7 + brightness * 0.6);
             }
         }
 
         const isUnderwater = useGameStore.getState().isUnderwater;
         if (scene.fog && scene.fog instanceof THREE.Fog && currentDim === 'overworld') {
             if (isUnderwater) {
-                scene.fog.color.set('#12457a');
+                scene.fog.color.set('#0e3c6b');
                 scene.fog.near = 1;
-                scene.fog.far = 32;
+                scene.fog.far = 36;
             } else {
-                colorScratch.fog.copy(skyColors.night).lerp(skyColors.day, daylight).lerp(skyColors.dawn, twilight * 0.4);
+                // Match horizon fog exactly to the rendered sky horizon gradient
+                colorScratch.horizon.copy(skyColors.night)
+                    .lerp(skyColors.day, daylight)
+                    .lerp(colorScratch.vertex.set('#a8d0f5'), daylight * 0.55)
+                    .lerp(skyColors.dawn, twilight * 0.5);
 
                 if (weather !== 'clear') {
-                    colorScratch.fog.lerp(skyColors.storm, weatherIntensity);
+                    colorScratch.horizon.lerp(skyColors.storm, weatherIntensity);
                 }
-                scene.fog.color.copy(colorScratch.fog);
+                scene.fog.color.copy(colorScratch.horizon);
 
                 const maxFog = renderDist * 16;
-                scene.fog.near = lerp(maxFog * 0.45, maxFog * 0.82, daylight);
-                scene.fog.far = maxFog;
+                scene.fog.near = lerp(maxFog * 0.55, maxFog * 0.68, daylight);
+                scene.fog.far = maxFog * 1.05;
             }
         }
 
