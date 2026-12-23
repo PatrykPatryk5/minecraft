@@ -2,10 +2,11 @@ import React, { useState, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import useGameStore, { chunkKey } from '../store/gameStore';
 import { BlockType } from '../core/blockTypes';
+import { scheduleEngineTask } from '../core/engineScheduler';
 import * as THREE from 'three';
 
 const SCAN_RADIUS = 2; // 5x5 chunks around player
-const SCAN_INTERVAL_MS = 1000;
+const SCAN_INTERVAL_MS = 3000;
 const MAX_TABLES = 16;
 
 interface TablePos {
@@ -19,13 +20,16 @@ const EnchantingTables: React.FC = () => {
     const [tables, setTables] = useState<TablePos[]>([]);
     const lastScanTime = useRef(0);
     const cameraPos = useRef(new THREE.Vector3());
+    // Cache enchanting table local indices per chunkKey + version so unchanged chunks
+    // are NEVER re-scanned (eliminates 1.6M main-thread voxel reads every second!).
+    const chunkTableCache = useRef(new Map<string, { version: number; indices: number[] }>());
 
     useFrame((state) => {
         cameraPos.current.copy(state.camera.position);
         const now = performance.now();
         if (now - lastScanTime.current > SCAN_INTERVAL_MS) {
             lastScanTime.current = now;
-            scanForTables();
+            scheduleEngineTask('scan-enchanting-tables', scanForTables, 'low');
         }
     });
 
@@ -41,6 +45,7 @@ const EnchantingTables: React.FC = () => {
         const pcz = Math.floor(pz / 16);
 
         const found: TablePos[] = [];
+        const cache = chunkTableCache.current;
 
         for (let dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
             for (let dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
@@ -50,30 +55,43 @@ const EnchantingTables: React.FC = () => {
                 const chunk = store.chunks[key];
                 if (!chunk) continue;
 
-                // Doing a flat array search
-                for (let i = 0; i < chunk.length; i++) {
-                    const blockId = chunk[i] & 0x0FFF;
-                    if (blockId === BlockType.ENCHANTING_TABLE) {
-                        const y = i >> 8;
-                        const lz = (i >> 4) & 0x0F;
-                        const lx = i & 0x0F;
-                        const wx = cx * 16 + lx;
-                        const wz = cz * 16 + lz;
+                const version = store.chunkVersions[key] ?? 0;
+                let entry = cache.get(key);
+                if (!entry || entry.version !== version) {
+                    const indices: number[] = [];
+                    for (let i = 0; i < chunk.length; i++) {
+                        if ((chunk[i] & 0x0FFF) === BlockType.ENCHANTING_TABLE) indices.push(i);
+                    }
+                    entry = { version, indices };
+                    cache.set(key, entry);
+                }
 
-                        const distSq = (wx - px) ** 2 + (y - py) ** 2 + (wz - pz) ** 2;
-                        if (distSq < (SCAN_RADIUS * 16) ** 2) {
-                            found.push({ x: wx + 0.5, y: y + 1.25, z: wz + 0.5, distSq });
-                        }
+                for (const i of entry.indices) {
+                    const y = i >> 8;
+                    const lz = (i >> 4) & 0x0F;
+                    const lx = i & 0x0F;
+                    const wx = cx * 16 + lx;
+                    const wz = cz * 16 + lz;
+
+                    const distSq = (wx - px) ** 2 + (y - py) ** 2 + (wz - pz) ** 2;
+                    if (distSq < (SCAN_RADIUS * 16) ** 2) {
+                        found.push({ x: wx + 0.5, y: y + 1.25, z: wz + 0.5, distSq });
                     }
                 }
             }
         }
 
-        // Limit to nearest ones
+        // Prune cache entries for unloaded chunks
+        if (cache.size > 128) {
+            for (const key of cache.keys()) {
+                if (!store.chunks[key]) cache.delete(key);
+            }
+        }
+
         found.sort((a, b) => a.distSq - b.distSq);
         const top = found.slice(0, MAX_TABLES);
 
-        setTables(prev => {
+        setTables((prev) => {
             if (prev.length !== top.length) return top;
             for (let i = 0; i < prev.length; i++) {
                 if (prev[i].x !== top[i].x || prev[i].y !== top[i].y || prev[i].z !== top[i].z) return top;

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { RigidBody, RapierRigidBody } from '@react-three/rapier';
 import * as THREE from 'three';
@@ -7,31 +7,35 @@ import { getAtlasTexture, getAtlasUV } from '../core/textures';
 import { BlockType } from '../core/blockTypes';
 import { explodeAt } from '../core/blockActions';
 
+// Shared TNT geometry across all primed TNT entities (avoids rebuilding UVs & leaking GPU buffers)
+let sharedTntGeo: THREE.BoxGeometry | null = null;
+function getSharedTntGeometry(): THREE.BoxGeometry {
+    if (sharedTntGeo) return sharedTntGeo;
+    const geo = new THREE.BoxGeometry(0.98, 0.98, 0.98);
+    const uvs = geo.attributes.uv;
+    const array = uvs.array as Float32Array;
+    const faces: ('right' | 'left' | 'top' | 'bottom' | 'front' | 'back')[] = ['right', 'left', 'top', 'bottom', 'front', 'back'];
+
+    for (let i = 0; i < 6; i++) {
+        const uvData = getAtlasUV(BlockType.TNT, faces[i]);
+        const v0 = i * 4 * 2;
+        array[v0 + 0] = uvData.u; array[v0 + 1] = uvData.v + uvData.sv;
+        array[v0 + 2] = uvData.u + uvData.su; array[v0 + 3] = uvData.v + uvData.sv;
+        array[v0 + 4] = uvData.u; array[v0 + 5] = uvData.v;
+        array[v0 + 6] = uvData.u + uvData.su; array[v0 + 7] = uvData.v;
+    }
+    uvs.needsUpdate = true;
+    sharedTntGeo = geo;
+    return geo;
+}
+
 const TNTPrimedNode: React.FC<{ id: string; initialPos: [number, number, number]; fuse: number }> = ({ id, initialPos, fuse }) => {
     const rbRef = useRef<RapierRigidBody>(null);
     const meshRef = useRef<THREE.Mesh>(null);
     const atlas = getAtlasTexture();
+    const geometry = getSharedTntGeometry();
     const fuseRef = useRef(fuse);
     const exploded = useRef(false);
-
-    const geometry = useMemo(() => {
-        const geo = new THREE.BoxGeometry(0.98, 0.98, 0.98);
-        const uvs = geo.attributes.uv;
-        const array = uvs.array as Float32Array;
-        const faces: ('right' | 'left' | 'top' | 'bottom' | 'front' | 'back')[] = ['right', 'left', 'top', 'bottom', 'front', 'back'];
-
-        for (let i = 0; i < 6; i++) {
-            const face = faces[i];
-            const uvData = getAtlasUV(BlockType.TNT, face);
-            const v0 = i * 4 * 2;
-            array[v0 + 0] = uvData.u; array[v0 + 1] = uvData.v + uvData.sv;
-            array[v0 + 2] = uvData.u + uvData.su; array[v0 + 3] = uvData.v + uvData.sv;
-            array[v0 + 4] = uvData.u; array[v0 + 5] = uvData.v;
-            array[v0 + 6] = uvData.u + uvData.su; array[v0 + 7] = uvData.v;
-        }
-        geo.attributes.uv.needsUpdate = true;
-        return geo;
-    }, []);
 
     useFrame((_, delta) => {
         if (exploded.current) return;

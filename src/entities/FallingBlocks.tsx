@@ -7,13 +7,67 @@ import { getAtlasTexture, getAtlasUV } from '../core/textures';
 import { checkGravityAbove } from '../core/gravityBlocks';
 import { BlockType } from '../core/blockTypes';
 
+// Shared geometry cache (keyed by blockType + debris flag) & shared materials
+const fallingGeoCache = new Map<string, THREE.BoxGeometry>();
+let sharedFallingMat: THREE.MeshStandardMaterial | null = null;
+let sharedAnvilMat: THREE.MeshStandardMaterial | null = null;
+
+function getFallingGeo(type: number, isDebris?: boolean): THREE.BoxGeometry {
+    const key = `${type}_${isDebris ? 1 : 0}`;
+    let geo = fallingGeoCache.get(key);
+    if (geo) return geo;
+    geo = new THREE.BoxGeometry(1, 1, 1);
+    const uvs = geo.attributes.uv;
+    const array = uvs.array as Float32Array;
+    const faces: ('right' | 'left' | 'top' | 'bottom' | 'front' | 'back')[] = ['right', 'left', 'top', 'bottom', 'front', 'back'];
+
+    for (let i = 0; i < 6; i++) {
+        const uvData = getAtlasUV(type, faces[i]);
+        const v0 = i * 4 * 2;
+        array[v0 + 0] = uvData.u; array[v0 + 1] = uvData.v + uvData.sv;
+        array[v0 + 2] = uvData.u + uvData.su; array[v0 + 3] = uvData.v + uvData.sv;
+        array[v0 + 4] = uvData.u; array[v0 + 5] = uvData.v;
+        array[v0 + 6] = uvData.u + uvData.su; array[v0 + 7] = uvData.v;
+    }
+    uvs.needsUpdate = true;
+    if (isDebris) geo.scale(0.3, 0.3, 0.3);
+    fallingGeoCache.set(key, geo);
+    return geo;
+}
+
+function getFallingMat(isAnvil: boolean): THREE.MeshStandardMaterial {
+    if (isAnvil) {
+        if (!sharedAnvilMat) {
+            sharedAnvilMat = new THREE.MeshStandardMaterial({
+                map: getAtlasTexture(),
+                transparent: true,
+                alphaTest: 0.1,
+                metalness: 0.42,
+                roughness: 0.46,
+            });
+        }
+        return sharedAnvilMat;
+    }
+    if (!sharedFallingMat) {
+        sharedFallingMat = new THREE.MeshStandardMaterial({
+            map: getAtlasTexture(),
+            transparent: true,
+            alphaTest: 0.1,
+            metalness: 0,
+            roughness: 0.88,
+        });
+    }
+    return sharedFallingMat;
+}
+
 const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number, number, number]; velocity?: [number, number, number]; isDebris?: boolean }> = ({ id, type, initialPos, velocity, isDebris }) => {
     const rbRef = useRef<RapierRigidBody>(null);
     const meshRef = useRef<THREE.Mesh>(null);
-    const atlas = getAtlasTexture();
     const landed = useRef(false);
     const lifeTimer = useRef(0);
     const restTimer = useRef(0); // Tracks how long the block has been resting
+    const geometry = getFallingGeo(type, isDebris);
+    const material = getFallingMat(type === BlockType.ANVIL);
 
     // Set initial velocity and random rotation for debris
     React.useEffect(() => {
@@ -29,32 +83,6 @@ const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number
             }
         }
     }, [velocity, isDebris]);
-
-    // Generate accurate texture mapping for the full block based on the atlas
-    const geometry = useMemo(() => {
-        const geo = new THREE.BoxGeometry(1, 1, 1);
-        const uvs = geo.attributes.uv;
-        const array = uvs.array as Float32Array;
-        const faces: ('right' | 'left' | 'top' | 'bottom' | 'front' | 'back')[] = ['right', 'left', 'top', 'bottom', 'front', 'back'];
-
-        for (let i = 0; i < 6; i++) {
-            const face = faces[i];
-            const uvData = getAtlasUV(type, face);
-            const v0 = i * 4 * 2;
-            array[v0 + 0] = uvData.u; array[v0 + 1] = uvData.v + uvData.sv;
-            array[v0 + 2] = uvData.u + uvData.su; array[v0 + 3] = uvData.v + uvData.sv;
-            array[v0 + 4] = uvData.u; array[v0 + 5] = uvData.v;
-            array[v0 + 6] = uvData.u + uvData.su; array[v0 + 7] = uvData.v;
-        }
-        geo.attributes.uv.needsUpdate = true;
-
-        // Scale down if debris
-        if (isDebris) {
-            geo.scale(0.3, 0.3, 0.3);
-        }
-
-        return geo;
-    }, [type, isDebris]);
 
     useFrame((state, delta) => {
         if (!rbRef.current || landed.current) return;
@@ -125,15 +153,7 @@ const FallingBlockNode: React.FC<{ id: string; type: number; initialPos: [number
             lockRotations={!isDebris} // sand falls straight down, debris rotates
             ccd={true} // continuous collision detection to prevent falling through floor
         >
-            <mesh ref={meshRef} geometry={geometry} castShadow receiveShadow scale={isDebris ? 1 : 0.98}>
-                <meshStandardMaterial
-                    map={atlas}
-                    transparent
-                    alphaTest={0.1}
-                    metalness={type === BlockType.ANVIL ? 0.42 : 0}
-                    roughness={type === BlockType.ANVIL ? 0.46 : 0.88}
-                />
-            </mesh>
+            <mesh ref={meshRef} geometry={geometry} material={material} castShadow receiveShadow scale={isDebris ? 1 : 0.98} />
         </RigidBody>
     );
 };

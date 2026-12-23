@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import useGameStore from '../store/gameStore';
 import { useTranslation } from '../i18n/localization';
-import { installMod, listInstalledMods, removeMod, setModEnabled } from '../mods/registry';
+import { createModManifestTemplate, installMod, listInstalledMods, removeMod, setModEnabled } from '../mods/registry';
 import {
+    MAX_MOD_AUDIO_BYTES,
+    MAX_MOD_AUDIO_OVERRIDES,
+    MAX_MOD_AUDIO_TOTAL_BYTES,
     MAX_MOD_TEXTURES,
     MAX_MOD_TEXTURE_BYTES,
     MAX_MOD_TEXTURE_TOTAL_BYTES,
@@ -37,22 +40,33 @@ const ModsScreen: React.FC = () => {
         const manifests = files.filter((file) => file.name.toLowerCase().endsWith('.json'));
         const wasmFiles = files.filter((file) => file.name.toLowerCase().endsWith('.wasm'));
         const textureFiles = files.filter((file) => /\.(?:png|webp|jpe?g)$/i.test(file.name));
+        const audioFiles = files.filter((file) => /\.(?:mp3|wav|ogg)$/i.test(file.name));
         if (manifests.length !== 1 || wasmFiles.length > 1 || textureFiles.length > MAX_MOD_TEXTURES ||
-            files.length !== manifests.length + wasmFiles.length + textureFiles.length) {
-            setError(`Wybierz jeden manifest .json, opcjonalny .wasm oraz maksymalnie ${MAX_MOD_TEXTURES} plików PNG/WebP/JPEG.`);
+            audioFiles.length > MAX_MOD_AUDIO_OVERRIDES ||
+            files.length !== manifests.length + wasmFiles.length + textureFiles.length + audioFiles.length) {
+            setError(`Wybierz jeden manifest .json, opcjonalny .wasm, do ${MAX_MOD_TEXTURES} plików PNG/WebP/JPEG oraz do ${MAX_MOD_AUDIO_OVERRIDES} plików MP3/WAV/OGG.`);
             return;
         }
         if (new Set(textureFiles.map((file) => file.name)).size !== textureFiles.length) {
             setError('Pliki tekstur muszą mieć unikalne nazwy.');
             return;
         }
+        if (new Set(audioFiles.map((file) => file.name)).size !== audioFiles.length) {
+            setError('Pliki audio muszą mieć unikalne nazwy.');
+            return;
+        }
         if (manifests[0].size > 64 * 1024 || (wasmFiles[0] && wasmFiles[0].size > MAX_MOD_WASM_BYTES) ||
-            textureFiles.some((file) => file.size > MAX_MOD_TEXTURE_BYTES)) {
-            setError(`Limity rozmiaru: manifest 64 KiB, WASM ${MAX_MOD_WASM_BYTES / 1024} KiB, tekstura ${MAX_MOD_TEXTURE_BYTES / 1024} KiB.`);
+            textureFiles.some((file) => file.size > MAX_MOD_TEXTURE_BYTES) ||
+            audioFiles.some((file) => file.size > MAX_MOD_AUDIO_BYTES)) {
+            setError(`Limity rozmiaru: manifest 64 KiB, WASM ${MAX_MOD_WASM_BYTES / 1024} KiB, tekstura ${MAX_MOD_TEXTURE_BYTES / 1024} KiB, audio ${MAX_MOD_AUDIO_BYTES / 1024 / 1024} MiB.`);
             return;
         }
         if (textureFiles.reduce((total, file) => total + file.size, 0) > MAX_MOD_TEXTURE_TOTAL_BYTES) {
             setError(`Łączny rozmiar tekstur nie może przekraczać ${MAX_MOD_TEXTURE_TOTAL_BYTES / 1024 / 1024} MiB.`);
+            return;
+        }
+        if (audioFiles.reduce((total, file) => total + file.size, 0) > MAX_MOD_AUDIO_TOTAL_BYTES) {
+            setError(`Łączny rozmiar plików audio nie może przekraczać ${MAX_MOD_AUDIO_TOTAL_BYTES / 1024 / 1024} MiB.`);
             return;
         }
         if (wasmFiles[0] && wasmFiles[0].name.replace(/\.wasm$/i, '') !== manifests[0].name.replace(/\.json$/i, '')) {
@@ -69,7 +83,11 @@ const ModsScreen: React.FC = () => {
                 file.name,
                 new Uint8Array(await file.arrayBuffer()),
             ] as const)));
-            await installMod(manifestText, wasmBytes, textureFileMap);
+            const audioFileMap = Object.fromEntries(await Promise.all(audioFiles.map(async (file) => [
+                file.name,
+                new Uint8Array(await file.arrayBuffer()),
+            ] as const)));
+            await installMod(manifestText, wasmBytes, textureFileMap, audioFileMap);
             await refresh();
         } catch (importError) {
             console.error('[Mods] Mod import failed:', importError);
@@ -107,6 +125,16 @@ const ModsScreen: React.FC = () => {
         }
     };
 
+    const downloadJson = (filename: string, data: unknown) => {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
     return (
         <div className="menu-content">
             <div className="screen-title">🧩 {t('mods.title')}</div>
@@ -117,10 +145,13 @@ const ModsScreen: React.FC = () => {
                 <button className="mc-btn primary" disabled={busy} onClick={() => fileInput.current?.click()}>
                     {busy ? `⏳ ${t('mods.processing')}` : `📦 ${t('mods.install')}`}
                 </button>
+                <button className="mc-btn" disabled={busy} onClick={() => downloadJson('example-mod.json', createModManifestTemplate())}>
+                    📄 Szablon JSON (API v6)
+                </button>
                 <input
                     ref={fileInput}
                     type="file"
-                    accept=".json,.wasm,.png,.webp,.jpg,.jpeg"
+                    accept=".json,.wasm,.png,.webp,.jpg,.jpeg,.mp3,.wav,.ogg"
                     multiple
                     hidden
                     onChange={importFiles}
@@ -133,16 +164,41 @@ const ModsScreen: React.FC = () => {
                 {mods.length === 0 && <p style={{ color: '#aaa' }}>{t('mods.empty')}</p>}
                 {mods.map((mod) => (
                     <section key={mod.manifest.id} style={{ border: '1px solid #666', borderRadius: 6, padding: 12, marginBottom: 8 }}>
-                        <strong>{mod.manifest.name}</strong> <span>v{mod.manifest.version}</span>
-                        <div style={{ color: '#aaa', fontSize: '0.85em' }}>{mod.manifest.id}</div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                            <div>
+                                <strong>{mod.manifest.name}</strong> <span>v{mod.manifest.version}</span>
+                            </div>
+                            <span style={{ color: '#888', fontSize: '0.75em', fontFamily: 'monospace' }}>#{mod.hash.slice(0, 8)}</span>
+                        </div>
+                        <div style={{ color: '#aaa', fontSize: '0.85em' }}>
+                            {mod.manifest.id}
+                            {mod.manifest.author ? ` · ${mod.manifest.author}` : ''}
+                            {mod.manifest.license ? ` · ${mod.manifest.license}` : ''}
+                        </div>
                         {mod.manifest.description && <p>{mod.manifest.description}</p>}
-                        <p style={{ color: mod.manifest.multiplayerCompatible ? '#9d9' : '#fc9', fontSize: '0.85em' }}>
+                        {mod.manifest.tags && mod.manifest.tags.length > 0 && (
+                            <p style={{ color: '#9cf', fontSize: '0.78em', margin: '4px 0' }}>
+                                {mod.manifest.tags.map((tag) => `#${tag}`).join(' ')}
+                            </p>
+                        )}
+                        <p style={{ color: mod.manifest.multiplayerCompatible ? '#9d9' : '#fc9', fontSize: '0.82em' }}>
                             {mod.manifest.multiplayerCompatible ? t('mods.multiplayer') : t('mods.singleplayer')}
-                            {' · '}{mod.manifest.biomes?.length ?? 0} {t('mods.biomes')} · {mod.manifest.textures?.length ?? 0} {t('mods.textures')} · {Object.keys(mod.manifest.translations ?? {}).length} {t('mods.languages')} · {mod.wasmBytes ? `WASM API v${mod.manifest.wasmApiVersion}` : 'JSON'}
+                            {' · '}{mod.manifest.biomes?.length ?? 0} {t('mods.biomes')}
+                            {' · '}{mod.manifest.blocks?.length ?? 0} {t('mods.blocks')}
+                            {' · '}{mod.manifest.recipes?.length ?? 0} receptur
+                            {' · '}{mod.manifest.smeltingRecipes?.length ?? 0} pieca
+                            {' · '}{mod.manifest.blockDrops?.length ?? 0} dropów
+                            {' · '}{mod.manifest.textures?.length ?? 0} {t('mods.textures')}
+                            {(mod.manifest.audioOverrides?.length ?? 0) > 0 ? ` · ${mod.manifest.audioOverrides?.length} audio` : ''}
+                            {' · '}{Object.keys(mod.manifest.translations ?? {}).length} {t('mods.languages')}
+                            {' · '}{mod.wasmBytes ? `WASM API v${mod.manifest.wasmApiVersion}` : 'JSON'}
                         </p>
                         <div className="menu-row">
                             <button className="mc-btn half" disabled={busy} onClick={() => void toggleMod(mod)}>
                                 {mod.enabled ? t('mods.disable') : t('mods.enable')}
+                            </button>
+                            <button className="mc-btn half" disabled={busy} onClick={() => downloadJson(`${mod.manifest.id}.json`, mod.manifest)}>
+                                📤 Manifest
                             </button>
                             <button className="mc-btn half" disabled={busy} onClick={() => void deleteMod(mod.manifest.id)}>
                                 {t('mods.remove')}

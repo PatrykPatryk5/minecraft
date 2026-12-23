@@ -1,8 +1,11 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { float, mix, positionLocal, smoothstep as tslSmoothstep, uniform } from 'three/tsl';
 import useGameStore from '../store/gameStore';
 import { globalTerrainUniforms } from '../core/constants';
+import { getGraphicsProfile } from '../core/graphicsProfiles';
 
 const CYCLE_SECONDS = 20 * 60;
 const SKY_RADIUS = 500;
@@ -78,9 +81,9 @@ const DayNightCycle: React.FC = () => {
     const brightness = useGameStore((s) => s.settings.brightness || 0.5);
     const currentDim = useGameStore((s) => s.dimension);
     const brightnessMultiplier = 0.95 + brightness * 1.6;
-    const useShadows = graphics === 'fancy' || graphics === 'fabulous';
-    // A 4096² depth map costs four times the memory of 2048² for a subtle gain.
-    const shadowMapSize = 2048;
+    const profile = getGraphicsProfile(graphics);
+    const useShadows = profile.shadows;
+    const shadowMapSize = profile.shadowMapSize || 2048;
 
     const dirLightRef = useRef<THREE.DirectionalLight>(null);
     const ambLightRef = useRef<THREE.AmbientLight>(null);
@@ -89,10 +92,21 @@ const DayNightCycle: React.FC = () => {
     const { scene, camera, gl } = useThree();
     const skyRef = useRef<THREE.Mesh>(null);
     const sunRef = useRef<THREE.Mesh>(null);
+    const sunHaloRef = useRef<THREE.Mesh>(null);
     const moonRef = useRef<THREE.Mesh>(null);
     const celestialGeometry = useMemo(() => new THREE.SphereGeometry(8, 24, 16), []);
+    const sunHaloGeometry = useMemo(() => new THREE.SphereGeometry(22, 16, 12), []);
     const sunMaterial = useMemo(() => new THREE.MeshBasicMaterial({
-        color: '#fff2d5',
+        color: '#fff6db',
+        toneMapped: false,
+        fog: false,
+    }), []);
+    const sunHaloMaterial = useMemo(() => new THREE.MeshBasicMaterial({
+        color: '#ffdf9e',
+        transparent: true,
+        opacity: 0.24,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
         toneMapped: false,
         fog: false,
     }), []);
@@ -101,35 +115,51 @@ const DayNightCycle: React.FC = () => {
         toneMapped: false,
         fog: false,
     }), []);
-    const skyGeometry = useMemo(() => {
-        const geometry = new THREE.SphereGeometry(SKY_RADIUS, 32, 16);
-        const positions = geometry.getAttribute('position');
-        geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(positions.count * 3), 3));
-        return geometry;
-    }, []);
-    const skyMaterial = useMemo(() => new THREE.MeshBasicMaterial({
-        vertexColors: true,
-        side: THREE.BackSide,
-        depthWrite: false,
-        fog: false,
-        toneMapped: false,
+    const skyGeometry = useMemo(() => new THREE.SphereGeometry(SKY_RADIUS, 24, 16), []);
+    const skyUniforms = useMemo(() => ({
+        zenith: uniform(new THREE.Color('#4a86d4')),
+        horizon: uniform(new THREE.Color('#a4cbef')),
     }), []);
+    const skyMaterial = useMemo(() => {
+        const mat = new MeshBasicNodeMaterial({
+            side: THREE.BackSide,
+            depthWrite: false,
+            fog: false,
+            toneMapped: false,
+        });
+        // Per-pixel GPU atmospheric Rayleigh gradient (zero CPU vertex-color loops).
+        const h = positionLocal.y.div(float(SKY_RADIUS));
+        const gradient = tslSmoothstep(float(-0.12), float(0.68), h);
+        mat.colorNode = mix(skyUniforms.horizon, skyUniforms.zenith, gradient);
+        return mat;
+    }, [skyUniforms]);
+
+    useEffect(() => () => {
+        celestialGeometry.dispose();
+        sunHaloGeometry.dispose();
+        sunMaterial.dispose();
+        sunHaloMaterial.dispose();
+        moonMaterial.dispose();
+        skyGeometry.dispose();
+        skyMaterial.dispose();
+    }, [celestialGeometry, sunHaloGeometry, sunMaterial, sunHaloMaterial, moonMaterial, skyGeometry, skyMaterial]);
 
     const timeRef = useRef(useGameStore.getState().dayTime);
     const lastStoreUpdate = useRef(0);
     const nightStarsRef = useRef<THREE.Group>(null);
+    const lastSkySignatureRef = useRef('');
 
     const sunColors = useMemo(() => ({
-        day: new THREE.Color('#fff5e0'),
-        dawn: new THREE.Color('#ff9944'),
-        moonlight: new THREE.Color('#8899bb'),
+        day: new THREE.Color('#fff6e2'),
+        dawn: new THREE.Color('#ff8e3c'),
+        moonlight: new THREE.Color('#8ba3cc'),
     }), []);
 
     const skyColors = useMemo(() => ({
-        day: new THREE.Color('#356296'),
-        dawn: new THREE.Color('#884422'),
-        night: new THREE.Color('#111a2b'),
-        storm: new THREE.Color('#444a55'),
+        day: new THREE.Color('#4a86d4'),
+        dawn: new THREE.Color('#d97a46'),
+        night: new THREE.Color('#0c1424'),
+        storm: new THREE.Color('#4a515d'),
     }), []);
     const colorScratch = useMemo(() => ({
         base: new THREE.Color(),
@@ -185,6 +215,10 @@ const DayNightCycle: React.FC = () => {
                 playerPos[2] + Math.sin(angle + Math.PI * 0.5) * skyDistance,
             );
             sunRef.current.visible = isOverworld && sunY > -15;
+            if (sunHaloRef.current) {
+                sunHaloRef.current.position.copy(sunRef.current.position);
+                sunHaloRef.current.visible = sunRef.current.visible;
+            }
         }
         if (moonRef.current) {
             moonRef.current.position.set(
@@ -197,7 +231,7 @@ const DayNightCycle: React.FC = () => {
 
         const sunHeight = Math.sin(angle);
         const daylight = smoothstep(-0.1, 0.12, sunHeight);
-        const baseExposure = graphics === 'fabulous' ? 1.15 : graphics === 'fancy' ? 1.08 : 1;
+        const baseExposure = profile.exposure;
         const lowLightBoost = currentDim === 'overworld' ? (1 - daylight) * 0.32 : 0.18;
         gl.toneMappingExposure = baseExposure + lowLightBoost;
         const ambientFill = currentDim === 'overworld'
@@ -250,10 +284,10 @@ const DayNightCycle: React.FC = () => {
             }
 
             colorScratch.base.copy(sunColors.moonlight).lerp(sunColors.day, daylight);
-            colorScratch.warm.copy(colorScratch.base).lerp(sunColors.dawn, twilight * 0.45);
+            colorScratch.warm.copy(colorScratch.base).lerp(sunColors.dawn, twilight * 0.6);
             dirLightRef.current.color.copy(colorScratch.warm);
             const weatherFactor = 1.0 - (weatherIntensity * 0.35);
-            const sunIntensity = lerp(0.08, 1.0, daylight) + twilight * 0.08;
+            const sunIntensity = lerp(0.1, 1.15, daylight) + twilight * 0.14;
             dirLightRef.current.intensity = sunIntensity * weatherFactor * brightnessMultiplier;
         }
 
@@ -310,20 +344,17 @@ const DayNightCycle: React.FC = () => {
         }
 
         if (lastStoreUpdate.current === 0 && currentDim === 'overworld') {
-            colorScratch.zenith.copy(skyColors.night).lerp(skyColors.day, daylight);
-            colorScratch.horizon.copy(colorScratch.zenith).lerp(skyColors.dawn, twilight * 0.45);
-            if (weather !== 'clear') colorScratch.horizon.lerp(skyColors.storm, weatherIntensity);
-
-            const positions = skyGeometry.getAttribute('position');
-            const colors = skyGeometry.getAttribute('color') as THREE.BufferAttribute;
-            const values = colors.array as Float32Array;
-            for (let i = 0; i < positions.count; i++) {
-                const height = positions.getY(i) / SKY_RADIUS;
-                const gradient = smoothstep(-0.15, 0.75, height);
-                colorScratch.vertex.copy(colorScratch.horizon).lerp(colorScratch.zenith, gradient);
-                colorScratch.vertex.toArray(values, i * 3);
+            const skySig = `${daylight.toFixed(2)}:${twilight.toFixed(2)}:${weather}:${weatherIntensity.toFixed(2)}`;
+            if (skySig !== lastSkySignatureRef.current) {
+                lastSkySignatureRef.current = skySig;
+                colorScratch.zenith.copy(skyColors.night).lerp(skyColors.day, daylight);
+                colorScratch.horizon.copy(colorScratch.zenith)
+                    .lerp(colorScratch.vertex.set('#a8d0f5'), daylight * 0.55)
+                    .lerp(skyColors.dawn, twilight * 0.6);
+                if (weather !== 'clear') colorScratch.horizon.lerp(skyColors.storm, weatherIntensity);
+                skyUniforms.zenith.value.copy(colorScratch.zenith);
+                skyUniforms.horizon.value.copy(colorScratch.horizon);
             }
-            colors.needsUpdate = true;
         }
 
     });
@@ -342,6 +373,7 @@ const DayNightCycle: React.FC = () => {
             {currentDim === 'overworld' && (
                 <>
                     <mesh ref={sunRef} geometry={celestialGeometry} material={sunMaterial} frustumCulled={false} />
+                    <mesh ref={sunHaloRef} geometry={sunHaloGeometry} material={sunHaloMaterial} frustumCulled={false} />
                     <mesh ref={moonRef} geometry={celestialGeometry} material={moonMaterial} frustumCulled={false} />
                 </>
             )}
@@ -357,7 +389,7 @@ const DayNightCycle: React.FC = () => {
                 castShadow={useShadows}
                 shadow-bias={-0.00015}
                 shadow-normalBias={0.01}
-                shadow-radius={graphics === 'fabulous' ? 2.5 : 2}
+                shadow-radius={profile.shadowRadius || 2}
                 shadow-mapSize={[shadowMapSize, shadowMapSize]}
             >
                 <orthographicCamera attach="shadow-camera" args={[-initialShadowFrustum, initialShadowFrustum, initialShadowFrustum, -initialShadowFrustum, 1, 520]} />

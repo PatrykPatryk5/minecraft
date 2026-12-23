@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { Canvas, useThree } from '@react-three/fiber';
 import { PerformanceMonitor } from '@react-three/drei';
@@ -21,6 +21,106 @@ import ArrowsManager from './entities/Arrows';
 import TNTManager from './entities/TNTPrimed';
 import { ThrowablesManager } from './entities/Throwables';
 import SafeModule from './ui/SafeModule';
+import { getAtlasTexture } from './core/textures';
+import { createTerrainMaterial } from './world/terrainMaterial';
+import ExtremePathTracer from './effects/ExtremePathTracer';
+import { getGraphicsProfile } from './core/graphicsProfiles';
+
+function TerrainShaderWarmup({ onProgress, onPrepared }: { onProgress: (progress: number) => void; onPrepared: () => void }) {
+    const { gl, scene, camera } = useThree();
+    const reported = useRef(false);
+    const [finished, setFinished] = React.useState(false);
+    const graphics = useGameStore((s) => s.settings.graphics);
+    const profile = getGraphicsProfile(graphics);
+    const material = useMemo(() => createTerrainMaterial(getAtlasTexture()), []);
+    const waterMaterial = useMemo(() => createTerrainMaterial(getAtlasTexture(), true), []);
+
+    // Warm up every attribute variant used by real chunks (static solid, swaying flora,
+    // animated liquid water) plus a basic lit material for mobs/entities/items.
+    const { solidGeo, floraGeo, liquidGeo, entityMat } = useMemo(() => {
+        const makeBox = (floraVal: number, liquidVal: number) => {
+            const g = new THREE.BoxGeometry(1, 1, 1);
+            const count = g.getAttribute('position').count;
+            g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(1), 3));
+            g.setAttribute('isFlora', new THREE.BufferAttribute(new Float32Array(count).fill(floraVal), 1));
+            g.setAttribute('isLiquid', new THREE.BufferAttribute(new Float32Array(count).fill(liquidVal), 1));
+            return g;
+        };
+        return {
+            solidGeo: makeBox(0, 0),
+            floraGeo: makeBox(1, 0),
+            liquidGeo: makeBox(0, 1),
+            entityMat: new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0.05 }),
+        };
+    }, []);
+
+    useEffect(() => () => {
+        solidGeo.dispose();
+        floraGeo.dispose();
+        liquidGeo.dispose();
+        entityMat.dispose();
+    }, [solidGeo, floraGeo, liquidGeo, entityMat]);
+
+    useEffect(() => {
+        let active = true;
+        (globalThis as any).__minecraftShaderStatus = 'Compiling…';
+        const timeout = window.setTimeout(() => {
+            console.warn('[MC] Shader preparation timed out; continuing and compiling remaining pipelines on demand.');
+            (globalThis as any).__minecraftShaderStatus = 'Partial (timeout)';
+            finish();
+        }, 30_000);
+        const finish = () => {
+            if (!active || reported.current) return;
+            window.clearTimeout(timeout);
+            reported.current = true;
+            setFinished(true);
+            (globalThis as any).__minecraftShaderStatus = 'Precompiled (solid+flora+water+entities)';
+            onProgress(94);
+            onPrepared();
+        };
+
+        const renderer = gl as THREE.WebGLRenderer & {
+            compileAsync?: (targetScene: THREE.Scene, targetCamera: THREE.Camera, targetSceneOverride?: THREE.Scene | null,
+                progress?: ((event: ProgressEvent) => void) | null) => Promise<void>;
+        };
+        if (typeof renderer.compileAsync === 'function') {
+            void renderer.compileAsync(scene, camera, null, (event) => {
+                if (active && event.lengthComputable && event.total > 0) {
+                    onProgress(Math.min(92, 68 + Math.round((event.loaded / event.total) * 24)));
+                }
+            }).then(finish).catch((error: unknown) => {
+                console.warn('[MC] Shader precompile failed; renderer will compile remaining pipelines on demand:', error);
+                (globalThis as any).__minecraftShaderStatus = 'On-demand fallback';
+                finish();
+            });
+        } else {
+            try {
+                renderer.compile?.(scene, camera);
+            } catch (error) {
+                console.warn('[MC] Synchronous shader warmup failed:', error);
+            }
+            finish();
+        }
+
+        return () => {
+            active = false;
+            window.clearTimeout(timeout);
+        };
+    }, [camera, gl, onPrepared, onProgress, scene]);
+
+    if (finished) return null;
+    return (
+        <group>
+            <mesh position={[0, 0, -2]} geometry={solidGeo} material={material} frustumCulled={false} castShadow={profile.shadows} receiveShadow={profile.shadows} />
+            <mesh position={[1.5, 0, -2]} geometry={floraGeo} material={material} frustumCulled={false} castShadow={profile.shadows} receiveShadow={profile.shadows} />
+            <mesh position={[-1.5, 0, -2]} geometry={liquidGeo} material={waterMaterial} frustumCulled={false} receiveShadow={profile.shadows} />
+            <mesh position={[3, 0, -2]} geometry={solidGeo} material={entityMat} frustumCulled={false} castShadow={profile.shadows} receiveShadow={profile.shadows} />
+            {profile.shadows && (
+                <pointLight position={[0, 2, -2]} intensity={0.01} distance={6} decay={2} />
+            )}
+        </group>
+    );
+}
 
 type GraphicsQuality = ReturnType<typeof useGameStore.getState>['settings']['graphics'];
 
@@ -38,21 +138,33 @@ function AdaptiveResolution({ baseDpr }: { baseDpr: number }) {
 
 function RendererSettings({ graphics }: { graphics: GraphicsQuality }) {
     const { gl } = useThree();
-    const useShadows = graphics === 'fancy' || graphics === 'fabulous';
+    const profile = getGraphicsProfile(graphics);
 
     useEffect(() => {
         gl.outputColorSpace = THREE.SRGBColorSpace;
-        gl.toneMapping = graphics === 'fast' ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
-        gl.toneMappingExposure = graphics === 'fabulous' ? 1.12 : graphics === 'fancy' ? 1.05 : 1;
-        gl.shadowMap.enabled = useShadows;
+        gl.toneMapping = profile.toneMapping === 'aces' ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+        gl.toneMappingExposure = profile.exposure;
+        gl.shadowMap.enabled = profile.shadows;
         gl.shadowMap.type = THREE.PCFShadowMap;
         gl.shadowMap.needsUpdate = true;
-    }, [gl, graphics, useShadows]);
+
+        // Apply anisotropic filtering scaled to the active graphics profile
+        // so distant block textures stay razor-sharp on higher presets.
+        const atlas = getAtlasTexture();
+        const maxAniso = typeof (gl as any).capabilities?.getMaxAnisotropy === 'function'
+            ? (gl as any).capabilities.getMaxAnisotropy()
+            : 16;
+        const targetAniso = Math.min(profile.anisotropy, maxAniso);
+        if (atlas.anisotropy !== targetAniso) {
+            atlas.anisotropy = targetAniso;
+            atlas.needsUpdate = true;
+        }
+    }, [gl, profile]);
 
     return null;
 }
 
-function SceneContent() {
+function SceneContent({ onInitialTerrainReady }: { onInitialTerrainReady: () => void }) {
     const dimension = useGameStore((s) => s.dimension);
     const graphics = useGameStore((s) => s.settings.graphics);
     const isPaused = useGameStore((s) => s.isPaused);
@@ -63,7 +175,7 @@ function SceneContent() {
             {/* Fixed-step simulation keeps collisions and rigid-body motion stable
                 when the render frame rate changes; interpolation hides the steps. */}
             <Physics paused={isPaused} timeStep={1 / 60} interpolate numSolverIterations={6}>
-                <World />
+                <World onInitialTerrainReady={onInitialTerrainReady} />
                 <Player />
                 <SafeModule name="MobRenderer"><MobRenderer /></SafeModule>
                 <SafeModule name="MultiplayerRenderer"><MultiplayerRenderer /></SafeModule>
@@ -79,25 +191,55 @@ function SceneContent() {
             <SafeModule name="HandheldLight"><HandheldLight /></SafeModule>
             <SafeModule name="EnchantingTables"><EnchantingTables /></SafeModule>
             <SafeModule name="BlockParticles"><BlockParticles /></SafeModule>
+            {graphics === 'extreme' && <SafeModule name="ExtremePathTracer"><ExtremePathTracer /></SafeModule>}
         </>
     );
 }
 
-export default function GameCanvas({ fov, graphics }: { fov: number; graphics: GraphicsQuality }) {
-    const useShadows = graphics === 'fancy' || graphics === 'fabulous';
-    const maxDpr = graphics === 'fabulous' ? 2 : graphics === 'fancy' ? 1.5 : graphics === 'potato' ? 0.75 : 1;
-    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+export default function GameCanvas({ fov, graphics, onPrepared, onPreparationProgress }: {
+    fov: number;
+    graphics: GraphicsQuality;
+    onPrepared: () => void;
+    onPreparationProgress: (progress: number, stage?: 'shaders' | 'terrain') => void;
+}) {
+    const [shaderPrepared, setShaderPrepared] = React.useState(false);
+    const [terrainPrepared, setTerrainPrepared] = React.useState(false);
+    const profile = getGraphicsProfile(graphics);
+    const useShadows = profile.shadows;
+    const dpr = Math.min(window.devicePixelRatio || 1, profile.maxDpr);
+
+    const onInitialTerrainReady = React.useCallback(() => {
+        setTerrainPrepared(true);
+        onPreparationProgress(97, 'terrain');
+    }, [onPreparationProgress]);
+    const onShaderProgress = React.useCallback((progress: number) => {
+        onPreparationProgress(progress, 'shaders');
+    }, [onPreparationProgress]);
+    const onShaderReady = React.useCallback(() => setShaderPrepared(true), []);
+
+    useEffect(() => {
+        if (shaderPrepared && terrainPrepared) onPrepared();
+    }, [onPrepared, shaderPrepared, terrainPrepared]);
+
+    useEffect(() => {
+        if (terrainPrepared) return;
+        const timeout = window.setTimeout(() => {
+            console.warn('[MC] Initial terrain preparation timed out; continuing while remaining chunks load.');
+            setTerrainPrepared(true);
+        }, 45_000);
+        return () => window.clearTimeout(timeout);
+    }, [terrainPrepared]);
 
     return (
         <Canvas
-            camera={{ fov, near: 0.1, far: 1000, position: [0, 80, 0] }}
+            camera={{ fov, near: 0.1, far: 1400, position: [0, 80, 0] }}
             gl={async (props) => {
                 const { WebGPURenderer } = await import('three/webgpu');
                 const rendererOptions = { ...props } as Record<string, unknown>;
                 delete rendererOptions.powerPreference;
                 const renderer = new WebGPURenderer({
                     ...rendererOptions,
-                    antialias: graphics === 'fancy' || graphics === 'fabulous',
+                    antialias: profile.antialias,
                     // powerPreference is ignored on Windows WebGPU (crbug.com/369219127)
                     stencil: false,
                     depth: true,
@@ -120,7 +262,8 @@ export default function GameCanvas({ fov, graphics }: { fov: number; graphics: G
             <Suspense fallback={null}>
                 <RendererSettings graphics={graphics} />
                 <AdaptiveResolution baseDpr={dpr} />
-                <SceneContent />
+                <SceneContent onInitialTerrainReady={onInitialTerrainReady} />
+                <TerrainShaderWarmup onProgress={onShaderProgress} onPrepared={onShaderReady} />
             </Suspense>
         </Canvas>
     );

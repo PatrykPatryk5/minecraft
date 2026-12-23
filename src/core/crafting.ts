@@ -385,7 +385,11 @@ export const RECIPES: CraftingRecipe[] = [
     { type: 'shaped', name: 'Blok Amethystu', result: B.AMETHYST_BLOCK, count: 1, ingredients: [[B.AMETHYST_SHARD, B.AMETHYST_SHARD], [B.AMETHYST_SHARD, B.AMETHYST_SHARD]] },
 
     // ─── Building Blocks (Advanced) ────────────────────
-    { type: 'shaped', name: 'Cegły Błotne', result: B.MUD_BRICKS, count: 4, ingredients: [[B.MUD, B.MUD], [B.MUD, B.MUD]] },
+    { type: 'shapeless', name: 'Ubite Błoto', result: B.PACKED_MUD, count: 1, ingredients: [B.MUD, B.WHEAT] },
+    { type: 'shaped', name: 'Cegły Błotne', result: B.MUD_BRICKS, count: 4, ingredients: [[B.PACKED_MUD, B.PACKED_MUD], [B.PACKED_MUD, B.PACKED_MUD]] },
+    { type: 'shaped', name: 'Gruboziarnista Ziemia', result: B.COARSE_DIRT, count: 4, ingredients: [[B.DIRT, B.GRAVEL], [B.GRAVEL, B.DIRT]] },
+    { type: 'shaped', name: 'Polerowany Tuf', result: B.POLISHED_TUFF, count: 4, ingredients: [[B.TUFF, B.TUFF], [B.TUFF, B.TUFF]] },
+    { type: 'shaped', name: 'Tufowe Cegły', result: B.TUFF_BRICKS, count: 4, ingredients: [[B.POLISHED_TUFF, B.POLISHED_TUFF], [B.POLISHED_TUFF, B.POLISHED_TUFF]] },
     { type: 'shaped', name: 'Blok Kwarcu', result: B.QUARTZ_BLOCK, count: 1, ingredients: [[B.QUARTZ, B.QUARTZ], [B.QUARTZ, B.QUARTZ]] }, // Assumes Quartz item exists, if not use BLOCK_DATA check
     { type: 'shapeless', name: 'Gładki Czernit', result: B.POLISHED_BLACKSTONE, count: 1, ingredients: [B.BLACKSTONE] },
     { type: 'shapeless', name: 'Gładki Bazalt', result: B.POLISHED_BASALT, count: 1, ingredients: [B.BASALT] },

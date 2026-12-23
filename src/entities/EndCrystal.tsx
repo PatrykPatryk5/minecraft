@@ -1,8 +1,22 @@
 import React, { useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import useGameStore from '../store/gameStore';
 import { playSound } from '../audio/sounds';
+
+const OUTER_GEO = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+const INNER_GEO = new THREE.BoxGeometry(1, 1, 1);
+const OUTER_MAT = new THREE.MeshStandardMaterial({
+    color: '#ffaaaa',
+    transparent: true,
+    opacity: 0.5,
+    emissive: '#ff5555',
+    wireframe: true,
+});
+const INNER_MAT = new THREE.MeshStandardMaterial({
+    color: '#ff55ff',
+    emissive: '#ff00ff',
+    emissiveIntensity: 1.2,
+});
 
 interface EndCrystalProps {
     id: number;
@@ -16,12 +30,11 @@ export const EndCrystal: React.FC<EndCrystalProps> = ({ id, position, onDestroy 
     const innerRef = useRef<THREE.Mesh>(null);
     const [destroyed, setDestroyed] = useState(false);
 
-    useFrame((_, delta) => {
+    useFrame(({ clock }, delta) => {
         if (destroyed || !groupRef.current || !outerRef.current || !innerRef.current) return;
 
         // Bobbing up and down
-        const time = performance.now() * 0.002;
-        groupRef.current.position.y = position[1] + Math.sin(time) * 0.5 + 0.5;
+        groupRef.current.position.y = position[1] + Math.sin(clock.elapsedTime * 2) * 0.5 + 0.5;
 
         // Spinning
         outerRef.current.rotation.y += delta;
@@ -36,8 +49,6 @@ export const EndCrystal: React.FC<EndCrystalProps> = ({ id, position, onDestroy 
         if (!destroyed) {
             setDestroyed(true);
             playSound('explode', position);
-            // Explode damages player/terrain? For simplicity, just pop.
-            // Using MobSystem's explode if we wanted to damage things, but a simpler approach is fine.
             onDestroy(id);
         }
     };
@@ -45,16 +56,9 @@ export const EndCrystal: React.FC<EndCrystalProps> = ({ id, position, onDestroy 
     if (destroyed) return null;
 
     return (
-        <group ref={groupRef} position={new THREE.Vector3(...position)} onClick={onClick}>
-            {/* Fire base? Or just the crystal */}
-            <mesh ref={outerRef}>
-                <boxGeometry args={[1.5, 1.5, 1.5]} />
-                <meshStandardMaterial color="#ffaaaa" transparent opacity={0.5} emissive="#ff5555" wireframe />
-            </mesh>
-            <mesh ref={innerRef}>
-                <boxGeometry args={[1, 1, 1]} />
-                <meshStandardMaterial color="#ff55ff" emissive="#ff00ff" />
-            </mesh>
+        <group ref={groupRef} position={position} onClick={onClick}>
+            <mesh ref={outerRef} geometry={OUTER_GEO} material={OUTER_MAT} />
+            <mesh ref={innerRef} geometry={INNER_GEO} material={INNER_MAT} />
         </group>
     );
 };

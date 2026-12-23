@@ -1,21 +1,36 @@
 # ⛏ Minecraft — React Three Fiber
 
 > Pełna gra Minecraft zbudowana od zera w przeglądarce  
-> React Three Fiber · Three.js · Rapier Physics · TypeScript · Zustand · PeerJS
+> React 19 · Three.js 0.188 (WebGPU/TSL) · Rapier Physics · AssemblyScript WASM · TypeScript · Zustand · PeerJS
 
 **Wersja 4.0.0** — Made by **MUZYKANT TEAM** ([muzykant.xyz](https://muzykant.xyz))
+
+---
+
+## 📚 Dokumentacja
+
+| Dokument | Zawartość |
+|---|---|
+| [`docs/architecture.md`](./docs/architecture.md) | Worker pool, `engineScheduler`, kernel WASM v5, FOV streaming, system LOD, zero-copy transfers, zapis świata |
+| [`docs/graphics-and-audio.md`](./docs/graphics-and-audio.md) | 5 profili graficznych (`potato`–`extreme`), WebGPU Path Tracing, shadery TSL (chmury/woda/niebo/teren), system audio i eksperymentalne MP3 |
+| [`docs/gameplay-and-commands.md`](./docs/gameplay-and-commands.md) | Struktury świata, nowe moby i AI, wszystkie komendy czatu (`/summon`, `/graphics`, `/rt`, `/rd 2–64`...), ekran F3 |
+| [`docs/modding.md`](./docs/modding.md) | Manifest JSON, bloki, biomy, receptury, tłumaczenia, tekstury, eksperymentalne audio override, WASM API v1–v6, multiplayer |
+| [`docs/multiplayer-and-deployment.md`](./docs/multiplayer-and-deployment.md) | Tryby P2P WebRTC i relay, wymagania HTTPS/WebGPU, budowanie, wdrożenie i checklista wydania v4.0.0 |
+| [`CHANGELOG.md`](./CHANGELOG.md) | Pełna lista zmian, optymalizacji i poprawek błędów w wersji `4.0.0` |
+| [`docs/examples/`](./docs/examples/) | Gotowe szablony [`example-mod.json`](./docs/examples/example-mod.json) i [`example-mod.wat`](./docs/examples/example-mod.wat) |
 
 ---
 
 ## 📋 Spis treści
 
 - [Funkcje gry](#-funkcje-gry)
+- [Profile graficzne i WebGPU RT](#-profile-graficzne-i-webgpu-rt)
 - [Architektura techniczna](#-architektura-techniczna)
 - [Struktura projektu](#-struktura-projektu)
 - [Uruchamianie](#-uruchamianie)
-- [Sterowanie](#-sterowanie)
-- [Stack technologiczny](#-stack-technologiczny)
+- [Sterowanie i komendy](#-sterowanie-i-komendy)
 - [Tworzenie modów](#-tworzenie-modów)
+- [Stack technologiczny](#-stack-technologiczny)
 - [Licencja](#-licencja)
 
 ---
@@ -25,229 +40,118 @@
 ### Tryby gry
 | Tryb | Opis |
 |---|---|
-| **Survival** | Kopanie, craftowanie, walka z mobami, system głodu i zdrowia |
+| **Survival** | Kopanie, craftowanie, walka z mobami, system głodu, zdrowia i tlenu |
 | **Creative** | Nieograniczone bloki, latanie, brak obrażeń |
 | **Spectator** | Swobodne przemieszczanie się przez bloki, obserwacja świata |
 
-### Świat i generowanie
-- **Proceduralne generowanie terenu** z szumem Perlin/Simplex (biomy: pustynia, las, tundra, oceany, góry)
+### Świat, struktury i generowanie
+- **Proceduralne generowanie terenu** z **kernelem AssemblyScript WASM v5** (`terrainKernel.wasm`) oraz szumem Simplex
+- **12 biomów bazowych**: `plains`, `forest`, `desert`, `mountains`, `snowy`, `swamp`, `jungle`, `taiga`, `ocean`, `beach`, `mangrove_swamp`, `cherry_grove` + biomy z modów
+- **9 struktur**: wioski (równiny/pustynie), piramida pustynna, zrujnowany portal Netheru, śnieżne igloo, chatka wiedźmy, świątynia w dżungli, wieża obserwacyjna, studnia pustynna, kapliczka oceaniczna
 - **3 wymiary**: Overworld, Nether i End z systemem portali
-- **Jaskinie, rudy i struktury** (drzewa, kaktusy) generowane automatycznie
-- **Głębinowe rudy** (deepslate) poniżej Y=16
-- **Chunk'i 16×256×16** przechowywane jako `Uint16Array` dla wydajności
+- **Głębinowe rudy** (deepslate), jaskinie, lawa i 9 rodzajów rud generowanych bezpośrednio w WASM
+- **Chunki `16×256×16`** (`Uint16Array`) i zasięg renderowania **`2–64` chunków** (`MAX_RENDER_DISTANCE = 64`)
+- **Poprawione losowanie seedów** (`crypto.getRandomValues` + FNV-1a 32-bit) i czyste tworzenie Nowego Świata
 
 ### Bloki i przedmioty (300+)
-- **Bloki budowlane**: Kamień, drewno (dąb, świerk, brzoza, wiśnia, mangrowe, bambus), cegły, piaskowiec, kwarc, blackstone, deepslate, miedź, basalt, tuff, kalcyt, ametyst
-- **Rudy**: Węgiel, żelazo, złoto, diament, szmaragd, lapis lazuli, redstone, miedź (+ warianty deepslate)
-- **Wełna**: 6 kolorów (biała, czerwona, niebieska, zielona, żółta, czarna)
-- **Szkło, szkło barwione, tafle szklane**
-- **Nether**: Netherrack, soul sand, glowstone, nether bricks, ancient debris, netherite, crimson/warped stem i deski
-- **End**: End stone, smocze jajo, purpur, end bricks
-- **Deep Dark**: Sculk, sculk sensor, sculk catalyst, sculk shrieker
-- **Lush Caves**: Mech, azalee, spore blossom, dripstone
-- **Narzędzia**: Drewniane, kamienne, żelazne, złote, diamentowe, netheritowe (kilof, siekiera, łopata, motyka, miecz)
-- **Zbroja**: Skórzana, żelazna, złota, diamentowa (hełm, napierśnik, spodnie, buty)
-- **Broń**: Łuk ze strzałami (fizyka Rapier, uszkadzanie mobów, wbijanie się w bloki)
-- **Jedzenie**: Jabłko, chleb, wieprzowina, wołowina, kurczak, dorsz, łosoś, złote jabłko, ciasto, grzyby
-- **Przedmioty użytkowe**: Wiadro (woda/lawa), krzesiwo, nożyce, kompas, zegar, smycz, wędka
+- **Bloki budowlane**: kamień, drewno (dąb, świerk, brzoza, wiśnia, mangrowe, bambus), cegły, piaskowiec, kwarc, blackstone, deepslate, miedź, basalt, tuff, kalcyt, ametyst
+- **Rudy**: węgiel, żelazo, złoto, diament, szmaragd, lapis lazuli, redstone, miedź (+ warianty deepslate)
+- **Wełna, szkło barwione, tafle szklane, Nether, End, Deep Dark, Lush Caves**
+- **Narzędzia i zbroje**: drewniane, kamienne, żelazne, złote, diamentowe, netheritowe
+- **Broń i jedzenie**: łuk ze strzałami (Rapier), śnieżki, perły Endera, Eye of Ender (80% drop / 20% rozpad)
+- **Przedmioty użytkowe**: wiadro (woda/lawa), krzesiwo, nożyce, kompas, zegar, smycz, wędka
 
-### Fizyka i mechanika
-- **Fizyka Rapier WASM** z ustaloną częstotliwością 20 TPS (ticków/sekundę)
-- **Pływanie i tonięcie**: Fizyka pływalności, opór wody, miernik tlenu, obrażenia z tonięcia
-- **Łucznictwo**: Naciąganie łuku (PPM), zoom FOV, strzały z fizyką grawitacyjną, kolizja z blokami i mobami
-- **Eksplozje TNT**: Knockback gracza i niszczenie bloków w promieniu wybuchu
-- **Ścinanie drzew**: Ścięcie pnia niszczy rekurencyjnie połączone pnie i liście
-- **Gąbka**: Pochłania wodę w promieniu 5 bloków (Manhattan distance)
-- **Obrażenia od upadku**: System z progiem, odbijanie na bloku slime, redukcja na beli siana
-- **Bloki grawitacyjne**: Piasek i żwir spadają fizycznie w dół
-- **Lód**: Poślizg (zmienione tarcie i przyspieszenie)
-- **Magma**: Obrażenia przy staniu na bloku (chyba że sneak)
+### Fizyka, redstone, płyny i rolnictwo
+- **Rapier WASM** z ustaloną częstotliwością 20 TPS, kinematyczna kolizja AABB, step-climbing i sneak-edge
+- **Redstone BFS**, dźwignie, przyciski, pochodnie, lampy, tłoki i tłoki lepkie, szafka grająca (12 płyt)
+- **Symulacja wody i lawy** (obsydian/kamień), gąbka, obrażenia od upadku, piasek/żwir grawitacyjny, lód, magma
+- **Rolnictwo**: nawadniana ziemia uprawna (`updateFarmland`), 8 etapów wzrostu pszenicy, mączka kostna, kaktusy
 
-### Redstone i mechanizmy
-- **System Redstone**: Propagacja mocy BFS, zanik sygnału o 1 na blok
-- **Dźwignia, przycisk, pochodnia redstone**
-- **Lampa Redstone, blok redstone, przewód redstone**
-- **Tłoki i tłoki lepkie**: Pchanie bloków, obliczanie kierunku
-- **Szafka grająca (Jukebox)**: Z odtwarzaniem płyt
+### Moby i AI
+- **Klasyczne moby** + boss **Ender Dragon** z kryształami Endu
+- **Nowe moby**: `villager` (ucieczka, `villager_hmm`), `iron_golem` (polowanie na wrogie moby, `golem_hit`), `witch` (samoleczenie, `witch_laugh`), `pillager` (kusza, `crossbow`), `polar_bear` (biomy śnieżne, neutralna obrona)
+- **Pathfinding A\*** (unikanie m.in. kaktusów), miękka separacja tłumu i dźwięki 3D HRTF
 
-### Woda i lawa
-- **Symulacja płynów**: Automatyczne rozprzestrzenianie wody i lawy (automat komórkowy)
-- **Obsługa wiader**: Wiadro wody, wiadro lawy — zbieranie i rozlewanie
-- **Obrażenia od lawy**: Kontaktowe obrażenia + spowolnienie ruchu
-- **Interakcja wody i lawy**: Tworzenie obsydianu/kamienia
-
-### Rolnictwo
-- **System upraw**: Sadzenie nasion, 8 etapów wzrostu pszenicy, nawóz (mączka kostna)
-- **Ziemia uprawna (Farmland)**: Specjalny blok pod uprawy
-- **Kaktusy**: Automatyczny wzrost do 3 bloków
-
-### System craftingu i smelting
-- **Stół crafting'owy**: Siatka 3×3, 150+ receptur
-- **Piec**: Wytapianie rud, gotowanie jedzenia, prażenie bloków
-- **Ekran inwentarza**: Drag-and-drop, dzielenie stacków, szybki transfer
-
-### Moby i walka
-- **System mobów**: AI z pathfindingiem (A*), różne typy zachowań
-- **Obrażenia narzędziami**: System obrażeń per ID narzędzia (drewniane=4, kamienne=5, żelazne=6, diamentowe=7)
-- **Mnożniki prędkości kopania**: Wood×2, Stone×4, Iron×6, Diamond×8, Netherite×9, Gold×12
-- **Ender Dragon**: Boss walka w wymiarze End z kryształami End
-- **Throwables**: Śnieżki, perły Endera z fizyką
+### System audio i eksperymentalne MP3
+- **Web Audio API**: filtr podwodny, pogłos jaskiniowy, dźwięk przestrzenny 3D (HRTF), limit polifonii i throttling
+- **12 dźwięków niszczenia/stawiania bloków** (`stone_break`, `wood_break`, `grass_break`, `sand_break`, `glass_break`, `metal_break`, `leaves_break`, `snow_break`, `wool_break`, `netherrack_break`, `obsidian_break`, `amethyst_break`)
+- **6 utworów ambientowych** w stylu C418 (`sweden`, `subwoofer_lullaby`, `wet_hands`, `mice_on_venus`, `haggstrom`, `clark`) + **12 płyt muzycznych** do szafki grającej
+- **Eksperymentalne wsparcie MP3 / WAV / OGG**: wybór własnej muzyki w Menu głównym, API w `src/audio/sounds.ts` oraz sekcja `audioOverrides` w modach
 
 ### Interfejs użytkownika
-- **HUD**: Pasek zdrowia (serduszka), pasek głodu, pasek doświadczenia, pasek tlenu
-- **Hotbar**: 9 slotów z podglądem przedmiotów, pasek wytrzymałości narzędzi
-- **Ekran pauzy**: Ustawienia grafiki i dźwięku, zapis i powrót do menu
-- **Ekran śmierci**: Przyczyna śmierci, przycisk respawn
-- **Ekran debugowania (F3)**: Pozycja, biom, chunk, FPS, ping
-- **Chat**: System wiadomości z kodami kolorów Minecraft (§a, §e)
-- **Ekran multiplayer**: Dołączanie po kodzie, lista graczy
-- **Ekran credits**: Po pokonaniu Ender Dragona
-- **Sterowanie mobilne**: wirtualny joystick, obrót kamery gestem, akcje dotykowe i wybór hotbara
-- **Eksperymentalne kontrolery**: analogi, D-pad, przyciski akcji i Start na kontrolerach Gamepad API
-- **Języki**: polski i angielski; aktywne mody mogą dostarczać dodatkowe katalogi językowe
-- **Error Boundary**: Ochrona przed crashami z opcją "Zapisz i wróć do menu"
+- **Menu główne i pauzy**: ujednolicony wybór 5 profili graficznych, przycisk losowania seeda (`🎲`), nazwa zapisanego świata
+- **HUD**: serduszka, głód, doświadczenie, tlen, hotbar, opcjonalny licznik FPS (zero re-renderów)
+- **F3 Debug Screen**: dodatkowo `Graphics`, `RT`, `Kernel`, `Shaders`, `Async`
+- **Multiplayer**: **Direct P2P WebRTC (0 sygnalizacji)** + PeerJS P2P + serwer relay Fastify/WebSocket; automatyczne dołączanie do świata hosta oraz panel hostowania/dołączania w środku gry (`PauseMenu.tsx`)
+- **Mobilne i kontroler**: joystick dotykowy oraz eksperymentalne wsparcie Gamepad API
+- **Języki**: polski i angielski + katalogi językowe z modów
 
-### Środowisko
-- **Cykl dnia i nocy**: Dynamiczne oświetlenie, pozycja słońca/księżyca, gwiazdy
-- **Pogoda**: Deszcz (z wiatrem), śnieg, burza z błyskawicami
-- **Chmury**: Animowane chmury z parallaxą
-- **Oświetlenie**: Pochodnie, lampiony, glowstone, latarnie, pochodnie redstone — z efektem migotania
-- **Powierzchnia wody**: Animowana z refleksami
-- **Stół enchanting'owy**: Animacja latającej książki z cząsteczkami
-- **Animowane skrzynie**: Otwieranie/zamykanie pokrywy
+---
 
-### Multiplayer
-- **PeerJS (WebRTC)**: Bezpośrednie połączenie P2P między graczami
-- **Serwer relay**: Fastify + WebSocket jako fallback, gdy P2P nie działa
-- **Protokół binarny**: Synchronizacja delty bloków, pozycji graczy, wiadomości chatu
-- **Lista graczy (Tab)**: Pokazuje połączonych graczy z pingiem
-- **Join/Leave**: Wiadomości systemowe z kodami kolorów
+## 🎨 Profile graficzne i WebGPU RT
 
-### Zapis i ładowanie
-- **IndexedDB**: Zapis świata, inwentarza, hotbara, zbroi, trybu gry, pozycji gracza
-- **Automatyczny zapis**: Batched save per tick, chroniący przed utratą danych
-- **Wielokrotne światy**: Obsługa wielu zapisanych światów
+| Profil | Cienie | Chmury TSL | Anizotropia | Cząsteczki | WebGPU Path Tracing |
+|---|---|---|---|---|---|
+| `potato` | Off | Off | `1×` | `900` | Off |
+| `fast` | Podstawowe | On | `2×` | Niskie | Off |
+| `fancy` | Dynamiczne | On | `4×` | Średnie | Off |
+| `fabulous` | `2048²` | 3 warstwy | `8×` | Wysokie | Off |
+| **`extreme`** | **`4096²`** | **3 warstwy** | **`16×`** | **do `9000`** | **Adaptacyjny RT (`three-gpu-pathtracer`)** |
+
+Shadery TSL obejmują wolumetryczne 3-warstwowe chmury (6 trójkątów łącznie), wodę i lawę na GPU, gradient nieba Rayleigha z halo słońca oraz BSL-inspirowane oświetlenie pośrednie i perspektywę atmosferyczną terenu. Szczegóły w [`docs/graphics-and-audio.md`](./docs/graphics-and-audio.md).
 
 ---
 
 ## 🏗️ Architektura techniczna
 
-### Dane voxeli
-- Chunki `16×256×16` jako płaskie `Uint16Array` (zero garbage collection)
-- Indeksowanie bitowe: `index = x | (z << 4) | (y << 8)` — O(1) lookup
-- Zapis do IndexedDB z deduplikacją i batchingiem
+- **Multi-Thread Worker Pool** (`workerPool.ts`): do `12` workerów, priorytetyzacja FOV (`78°`), preferencja meshowania (`MAX_CONSECUTIVE_MESHES = 3`), `cancelStale()` dla `gen` i `mesh`.
+- **Kernel WASM v5** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, ~`5.9 kB`): batchowe wysokości, jaskinie, bedrock, lawa, 9 rud, powierzchnia, woda, skan świateł.
+- **Zero-copy MeshBuilder**: prealokowane tablice typowane + transfer `subarray()` w `generation.worker.ts`.
+- **Warstwowe LOD i culling podziemi**: heightmapa dominującej powierzchni dla `lod >= 2`, `minMeshY = 48` dla `lod === 1`, pomijanie dolnej ściany bedrocka.
+- **Asynchroniczny harmonogram** (`engineScheduler.ts`): kolejki `high`/`normal`/`low`, budżet `4.0 ms` (`requestIdleCallback`) / `flushEngineTasks(2.0)`.
+- **Prekompilacja i przygotowanie zasobów** (`assetPreparation.ts` + `GameCanvas.tsx`): równoległy warmup WASM, atlasu tekstur i wariantów shaderów TSL.
 
-### Generowanie świata (Multi-Thread)
-- **Web Worker Pool** (`workerPool.ts`): Generowanie terenu w tle na wielu wątkach
-- **Cancelacja starych requestów**: `cancelStale()` automatycznie anuluje chunki, które gracz już minął
-- **Szum wielowarstwowy**: Perlin + Simplex → kontynentalność, erozja, temperatura, wilgotność → biomy
-- **Generowanie wymiarów**: Osobna logika dla Netheru i Endu (`dimensionGen.ts`)
-
-### Rendering (React Three Fiber)
-- **Greedy Meshing** (`meshingUtils.ts`): Łączenie sąsiednich identycznych ścian w jeden quad — redukcja draw calls o ~90%
-- **Proceduralny atlas tekstur** (`textures.ts`, 104KB): 300+ bloków rysowanych proceduralnie w canvas 16×16
-- **Post-processing**: Opcjonalny bloom, SSAO, depth of field
-- **Chunk culling**: Renderowanie tylko widocznych chunków
-
-### Fizyka (Rapier WASM)
-- **Kinematyczny kontroler gracza**: Własna kolizja AABB z step-climbing i sneak-edge
-- **Stała częstotliwość 20 TPS**: Fizyka oddzielona od FPS renderu
-- **CCD**: Continuous Collision Detection dla szybkich pocisków (strzały)
-- **Rigid body strzał**: Pełne ciała fizyczne z grawitacją i kolizją
-
-### Sieć (PeerJS + Fastify)
-- **WebRTC P2P**: Bezpośrednie połączenie między graczami (niski ping)
-- **Relay server**: Fastify + WebSocket jako backup gdy NAT blokuje P2P
-- **Binary protocol** (`protocol.ts`): Optymalizowany protokół binarny dla pakietów
-
-## 🧩 Tworzenie modów
-
-Projekt obsługuje manifesty JSON, niestandardowe biomy i opcjonalne moduły WASM. Format, przykładowy manifest, ABI WASM i zasady multiplayera opisano w [dokumentacji modów](./docs/modding.md).
-
-### Stan gry (Zustand)
-- **Centralny store** (`gameStore.ts`): Jeden Zustand store ze wszystkimi stanami gry
-- **Selektory**: Komponenty subskrybują tylko potrzebne fragmenty stanu
-- **Niezmienniki**: Immutable updates z spread operator
+Pełny opis: [`docs/architecture.md`](./docs/architecture.md).
 
 ---
 
 ## 📁 Struktura projektu
 
-```
-minecraft/
-├── index.html              # Punkt wejścia z ekranem ładowania
-├── package.json            # Zależności (React 19, Three.js, Rapier, PeerJS)
-├── vite.config.ts          # Konfiguracja Vite + React plugin
-├── tsconfig.json           # Konfiguracja TypeScript (strict mode)
-├── server/                 # Serwer relay multiplayer
-│   ├── server.js           # Dedykowany serwer WebSocket
-│   ├── server.ts           # Starszy serwer testowy
-│   └── protocol.js         # Binarny protokół zgodny z klientem
+```text
+minecraft2/
+├── docs/                       # Dokumentacja techniczna i przykłady modów
+│   ├── architecture.md
+│   ├── graphics-and-audio.md
+│   ├── gameplay-and-commands.md
+│   ├── modding.md
+│   └── examples/
+│       ├── example-mod.json
+│       └── example-mod.wat
+├── wasm/
+│   └── terrainKernel.ts        # Kernel AssemblyScript v5 -> terrainKernel.wasm
+├── server/                     # Serwer relay multiplayer (Fastify + WebSocket)
 └── src/
-    ├── main.tsx            # Punkt wejścia React
-    ├── App.tsx             # Główny komponent z R3F Canvas
-    ├── core/               # Silnik gry (21 modułów)
-    │   ├── blockTypes.ts     # 300+ typów bloków (enum + BLOCK_DATA)
-    │   ├── textures.ts       # Proceduralny atlas tekstur (104KB)
-    │   ├── terrainGen.ts     # Generator terenu z biomami
-    │   ├── crafting.ts       # 150+ receptur craftingu
-    │   ├── waterSystem.ts    # Symulacja wody + gąbki
-    │   ├── lavaSystem.ts     # Symulacja lawy
-    │   ├── redstoneSystem.ts # System Redstone (BFS)
-    │   ├── pistonSystem.ts   # Tłoki i tłoki lepkie
-    │   ├── portalSystem.ts   # Portale Nether i End
-    │   ├── farmingSystem.ts  # System upraw
-    │   ├── blockActions.ts   # Akcje bloków (łamanie, eksplozje, drzewa)
-    │   ├── workerPool.ts     # Wielowątkowy pool generowania chunków
-    │   ├── storage.ts        # Zapis/odczyt IndexedDB
-    │   ├── worldTick.ts      # Game tick (wzrost roślin, random ticks)
-    │   ├── gravityBlocks.ts  # Fizyka piasku/żwiru
-    │   ├── meshingUtils.ts   # Greedy meshing
-    │   ├── particles.ts      # System cząsteczek
-    │   ├── dimensionGen.ts   # Generowanie Nether/End
-    │   └── renderer.ts       # Chunk rendering pipeline
-    ├── player/             # Logika gracza
-    │   └── Player.tsx        # Fizyka, kolizja, kopanie, walka, łucznictwo
-    ├── store/              # Stan gry
-    │   └── gameStore.ts      # Zustand store (centralne źródło prawdy)
-    ├── ui/                 # Interfejs użytkownika (21 ekranów)
-    │   ├── HUD.tsx           # Serduszka, głód, tlen, hotbar
-    │   ├── Inventory.tsx     # Ekran inwentarza
-    │   ├── CraftingScreen.tsx # Ekran craftingu 3×3
-    │   ├── FurnaceScreen.tsx # Ekran pieca z animacją
-    │   ├── ChestScreen.tsx   # Ekran skrzyni
-    │   ├── MainMenu.tsx      # Menu główne
-    │   ├── PauseMenu.tsx     # Menu pauzy z ustawieniami
-    │   ├── DeathScreen.tsx   # Ekran śmierci
-    │   ├── DebugScreen.tsx   # F3 debug info
-    │   ├── ChatBox.tsx       # Chat multiplayer
-    │   └── styles.css        # 40KB CSS (animacje, responsive)
-    ├── entities/           # Encje fizyczne (7 typów)
-    │   ├── Arrows.tsx        # Strzały z fizyką Rapier
-    │   ├── DroppedItems.tsx  # Upuszczone przedmioty
-    │   ├── FallingBlocks.tsx # Spadające bloki (piasek, żwir)
-    │   ├── TNTPrimed.tsx     # Aktywowane TNT
-    │   ├── Throwables.tsx    # Śnieżki, perły Endera
-    │   ├── EndCrystal.tsx    # Kryształy Endu
-    │   └── EnderDragon.tsx   # Boss Ender Dragon
-    ├── mobs/               # System mobów
-    │   ├── MobSystem.ts      # AI, spawning, obrażenia
-    │   ├── MobRenderer.tsx   # Renderowanie mobów (voxel art)
-    │   └── pathfinding.ts    # Algorytm A* do pathfindingu
-    ├── environment/        # Środowisko wizualne
-    │   ├── DayNightCycle.tsx  # Słońce, księżyc, gwiazdy
-    │   ├── Weather.tsx       # Deszcz, śnieg, burza
-    │   ├── Clouds.tsx        # Animowane chmury
-    │   ├── WaterSurface.tsx  # Animowana woda
-    │   ├── TorchLights.tsx   # Migotanie pochodni
-    │   ├── AnimatedChest.tsx # Animowane skrzynie
-    │   └── EnchantingTables.tsx # Animowane stoły enchanting
-    ├── multiplayer/        # Sieć
-    │   ├── ConnectionManager.ts # PeerJS + WebRTC + Relay
-    │   ├── protocol.ts        # Binarny protokół
-    │   └── MultiplayerRenderer.tsx # Renderowanie innych graczy
-    ├── effects/            # Efekty wizualne
-    └── audio/              # System dźwięku
+    ├── main.tsx                # Punkt wejścia (THREE.Cache, guard #root)
+    ├── App.tsx                 # Główny komponent aplikacji i muzyka ambient
+    ├── GameCanvas.tsx          # Prekompilacja shaderów TSL, profil graficzny, RT
+    ├── core/                   # Silnik gry (workerPool, engineScheduler, terrainGen,
+    │                           # terrainKernel, graphicsProfiles, assetPreparation,
+    │                           # textures, storage, crafting, systemy fizyki i bloków)
+    ├── world/                  # World.tsx, Chunk.tsx, terrainMaterial.ts
+    ├── environment/            # Clouds, DayNightCycle, WaterSurface, Weather,
+    │                           # TorchLights, HandheldLight, AnimatedChest, EnchantingTables
+    ├── effects/                # ExtremePathTracer.tsx, BlockParticles.tsx
+    ├── entities/               # Arrows, DroppedItems, EndCrystal, EnderDragon,
+    │                           # FallingBlocks, Throwables, TNTPrimed
+    ├── mobs/                   # MobSystem.ts, MobRenderer.tsx, pathfinding.ts
+    ├── mods/                   # types.ts, registry.ts, wasmApi.ts, wasmValidator.worker.ts
+    ├── audio/                  # sounds.ts (Web Audio API + eksperymentalne MP3)
+    ├── i18n/                   # localization.ts (PL/EN + tłumaczenia modów)
+    ├── multiplayer/            # DirectP2P.ts (0 sygnalizacji), ConnectionManager.ts,
+    │                           # protocol.ts, MultiplayerRenderer.tsx
+    ├── player/                 # Player.tsx, PlayerModel.tsx, useKeyboard.ts
+    ├── store/                  # gameStore.ts (Zustand)
+    └── ui/                     # Menu, HUD, F3, ChatBox, ModsScreen, ekwipunek itp.
 ```
 
 ---
@@ -262,10 +166,10 @@ minecraft/
 ```bash
 git clone https://github.com/PatrykPatryk5/minecraft.git
 cd minecraft
-npm install
+npm install --legacy-peer-deps
 npm run dev
 ```
-Gra będzie dostępna pod `http://localhost:5173`.
+Skrypty `dev` i `build` automatycznie kompilują `terrainKernel.wasm` (`npm run build:wasm`). Gra będzie dostępna pod `http://localhost:5173`.
 
 ### Budowanie produkcyjne
 ```bash
@@ -273,7 +177,7 @@ npm run build
 npm run preview
 ```
 
-### Serwer multiplayer
+### Serwer multiplayer (relay)
 ```bash
 cd server
 npm install
@@ -282,39 +186,28 @@ npm start
 
 ---
 
-## 🎮 Sterowanie
+## 🎮 Sterowanie i komendy
 
-### Klawiatura i mysz
 | Klawisz | Akcja |
 |---|---|
-| `W` / `A` / `S` / `D` | Ruch (przód/lewo/tył/prawo) |
-| `Spacja` | Skok / Pływanie w górę / Latanie w górę (Creative) |
-| `Shift` | Sprint |
-| `Ctrl` | Skradanie się (Sneak) — blokuje spadanie z krawędzi |
-| `Lewy przycisk myszy` | Kopanie / Atak |
-| `Prawy przycisk myszy` | Stawianie bloku / Użycie przedmiotu / Naciąganie łuku |
-| `E` | Otwieranie inwentarza |
-| `F3` | Ekran debugowania (pozycja, FPS, biom, chunk) |
-| `1` — `9` | Selekcja slotu hotbara |
-| `T` | Otwieranie chatu |
-| `Q` | Upuszczenie przedmiotu |
-| `Escape` | Menu pauzy |
-| `Tab` | Lista graczy (multiplayer) |
+| `W` / `A` / `S` / `D` | Ruch |
+| `Spacja` | Skok / pływanie / latanie w górę (Creative) |
+| `Shift` | Sprint (lub w dół w lataniu Creative) |
+| `Ctrl` | Skradanie się (Sneak) |
+| `LPM` / `PPM` | Kopanie i atak / stawianie, użycie, łuk |
+| `E` / `T` / `Q` | Ekwipunek / chat / upuszczenie przedmiotu |
+| `1`–`9` | Wybór slotu hotbara |
+| `F3` / `Tab` / `Esc` | Diagnostyka / lista graczy / pauza |
 
-Sterowanie można zmienić w **Opcje → Sterowanie**. Na urządzeniach dotykowych lewy joystick porusza postacią, gest przeciągnięcia po prawej stronie obraca kamerę, a przyciski ekranowe skaczą, kucają, sprintują, kopią, stawiają bloki i zmieniają slot hotbara. Na komputerze można włączyć te kontrolki w menu pauzy, zaznaczając **Pokaż sterowanie dotykowe na komputerze**.
+Wybrane komendy czatu: `/help`, `/biome`, `/graphics <profil>` (`/gfx`), `/rt [on|off]`, `/rd <2-64>`, `/summon <mob>`, `/day`, `/night`, `/clearmobs`. Pełna lista w [`docs/gameplay-and-commands.md`](./docs/gameplay-and-commands.md).
 
-Eksperymentalne sterowanie kontrolerem: lewy analog/D-pad — ruch, prawy analog — kamera, A — skok, B — kucanie, X — upuszczenie przedmiotu, kliknięcie lewego analoga — sprint, LT — stawianie, RT — kopanie, Start — pauza/wznowienie. Mapowanie może zależeć od przeglądarki i układu kontrolera; nawigacja po wszystkich ekranach gry nie jest jeszcze obsługiwana.
+---
 
-Język zmienia się w **Opcje → Język**. Katalogi tekstów gry i modów opisano w [dokumentacji modów](./docs/modding.md).
+## 🧩 Tworzenie modów
 
-### Latanie (Creative)
-- Naciśnij `Spacja` dwa razy szybko → włączenie/wyłączenie latania
-- `Spacja` → w górę, `Shift` → w dół
+System modów obsługuje manifesty JSON (`formatVersion: 1`), **do 32 włączonych modów**, własne bloki (`1000–1127`), biomy, receptury, receptury pieca, dropy, tekstury (`PNG`/`WebP`/`JPEG`), eksperymentalne nadpisania dźwięku (`audioOverrides`: `MP3`/`WAV`/`OGG`), tłumaczenia (`translations`), metadane (`author`, `homepage`, `license`, `tags`) oraz moduły **WASM API v1–v6** (w tym `flora_density_offset`).
 
-### Łucznictwo
-- Trzymaj **łuk** w hotbarze i **strzały** w inwentarzu
-- Przytrzymaj **prawy przycisk myszy** → łuk się naciąga (FOV zoom)
-- Puść → strzała leci z fizyką grawitacyjną
+W menu **Mody** możesz jednym kliknięciem pobrać gotowy **Szablon JSON (API v6)**. Pełna dokumentacja: [`docs/modding.md`](./docs/modding.md).
 
 ---
 
@@ -322,29 +215,21 @@ Język zmienia się w **Opcje → Język**. Katalogi tekstów gry i modów opisa
 
 | Technologia | Wersja | Zastosowanie |
 |---|---|---|
-| [React](https://react.dev) | 19.3.1 | UI i komponentowy rendering |
-| [Three.js](https://threejs.org) | 0.188.0 | Silnik 3D (WebGPU/WebGL) |
-| [React Three Fiber](https://r3f.docs.pmnd.rs) | 9.8.2 | React renderer dla Three.js |
-| [Rapier](https://rapier.rs) | via @react-three/rapier 2.2.0 | Fizyka WASM (kolizje, rigid body) |
-| [Zustand](https://zustand.docs.pmnd.rs) | 5.1.1 | Zarządzanie stanem gry |
-| [PeerJS](https://peerjs.com) | 1.5.5 | P2P WebRTC multiplayer |
-| [Vite](https://vitejs.dev) | 8.4.5 | Build tool + dev server |
-| [TypeScript](https://typescriptlang.org) | 7.1.2 | Typowanie statyczne |
-| [Fastify](https://fastify.dev) | 5.12.10 | Serwer relay (multiplayer) |
-| [simplex-noise](https://github.com/jwagner/simplex-noise) | 4.0.3 | Generowanie terenu |
-| [idb-keyval](https://github.com/nicedoc/idb-keyval) | 6.3.0 | Zapis światów (IndexedDB) |
-| [three-mesh-bvh](https://github.com/gkjohnson/three-mesh-bvh) | 0.10.1 | Szybki raycasting BVH |
+| React | 19.3.1 | UI i komponentowy rendering |
+| Three.js | 0.188.0 | Silnik 3D (WebGPU / WebGL / TSL) |
+| `@react-three/fiber` | 9.8.2 | Renderer React dla Three.js |
+| `three-gpu-pathtracer` | 0.0.31 | Adaptacyjny path tracing w profilu `extreme` |
+| `three-mesh-bvh` | 0.10.1 | Raycasting i akceleracja BVH |
+| `@react-three/rapier` | 2.2.0 | Fizyka WASM |
+| AssemblyScript | 0.28.21 | Kompilacja kernela `terrainKernel.wasm` v5 |
+| Zustand | 5.1.1 | Stan gry |
+| PeerJS / Fastify / ws | 1.5.5 / 5.12.10 / 8.23.4 | Multiplayer P2P WebRTC i relay |
+| Vite / TypeScript | 8.4.5 / 7.1.2 | Build i typowanie |
+| `simplex-noise` / `idb-keyval` | 4.0.3 / 6.3.0 | Szum terenu i zapis IndexedDB |
 
 ---
 
-## 🤝 Współpraca
-Zapraszamy do współpracy! Zobacz [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## ⚖️ Licencja
-Projekt jest objęty licencją **Custom Source-Available License**. Zobacz [LICENSE](LICENSE).
-
----
+## 🤝 Współpraca i licencja
+Zobacz [CONTRIBUTING.md](CONTRIBUTING.md) oraz [LICENSE](LICENSE) (**Custom Source-Available License**).
 
 📧 Kontakt: **[r3f@muzykant.xyz](mailto:r3f@muzykant.xyz)** | [muzykant.xyz](https://muzykant.xyz)
-
-*Stworzone z 💖 przez PatrykPatryk5 i MUZYKANT TEAM.*

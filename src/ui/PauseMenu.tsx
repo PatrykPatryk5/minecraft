@@ -3,11 +3,12 @@
  */
 
 import React, { useEffect, useCallback, useState } from 'react';
-import useGameStore from '../store/gameStore';
+import useGameStore, { MAX_RENDER_DISTANCE } from '../store/gameStore';
 import type { GameMode, Difficulty } from '../store/gameStore';
 import { exportWorldToFile } from '../core/storage';
 import { safeRequestPointerLock } from '../core/pointerLock';
 import { useTranslation } from '../i18n/localization';
+import { GRAPHICS_PROFILE_ORDER, GRAPHICS_PROFILES } from '../core/graphicsProfiles';
 
 const PauseMenu: React.FC = () => {
     const t = useTranslation();
@@ -27,6 +28,11 @@ const PauseMenu: React.FC = () => {
     const [lanActive, setLanActive] = useState(false);
     const [lanId, setLanId] = useState('');
     const [showLanPanel, setShowLanPanel] = useState(false);
+    const [showDirectInGame, setShowDirectInGame] = useState(false);
+    const [directStatus, setDirectStatus] = useState('');
+    const [directOffer, setDirectOffer] = useState('');
+    const [directAnswer, setDirectAnswer] = useState('');
+    const [directInput, setDirectInput] = useState('');
 
     const handleEscape = useCallback((e: KeyboardEvent) => {
         if (e.code !== 'Escape' || screen !== 'playing') return;
@@ -105,12 +111,119 @@ const PauseMenu: React.FC = () => {
                     {lanActive && (
                         <div style={{ margin: '8px 0', padding: '8px 12px', background: 'rgba(0,200,0,0.15)', borderRadius: 4, fontSize: '0.85em' }}>
                             <div>✅ <strong>Serwer aktywny (LAN/WAN)</strong></div>
-                            <div style={{ margin: '4px 0' }}>
+                            <div style={{ margin: '4px 0', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                                 Kod dołączenia: <code>{lanId}</code>
+                                <button
+                                    className="mc-btn"
+                                    style={{ padding: '2px 8px', fontSize: '0.8em', minWidth: 'auto' }}
+                                    onClick={() => void navigator.clipboard?.writeText(lanId).catch(() => {})}
+                                >
+                                    📋 Kopiuj
+                                </button>
                             </div>
                             <div style={{ color: '#aaa', fontSize: '0.8em' }}>
-                                Inni gracze mogą dołączyć wpisując ten kod w Menu Głównym!
+                                Inni gracze mogą dołączyć wpisując ten kod w Menu Głównym lub w menu pauzy!
                             </div>
+                        </div>
+                    )}
+
+                    <button
+                        className={`mc-btn ${showDirectInGame ? 'active' : ''}`}
+                        onClick={() => setShowDirectInGame(!showDirectInGame)}
+                        style={{ marginTop: 4 }}
+                    >
+                        {showDirectInGame ? '▲ Ukryj Direct P2P' : '⚡ Direct P2P (hostuj / dołącz w grze)'}
+                    </button>
+
+                    {showDirectInGame && (
+                        <div style={{ margin: '8px 0', padding: '10px', background: 'rgba(80,180,255,0.12)', borderRadius: 4, fontSize: '0.8em', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div style={{ color: '#9df' }}>
+                                <strong>Direct P2P (0 serwera sygnalizacji):</strong> po połączeniu wszyscy trafiają prosto do świata hosta!
+                            </div>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                    className="mc-btn"
+                                    style={{ flex: 1, fontSize: '0.85em', padding: '4px 6px' }}
+                                    onClick={async () => {
+                                        try {
+                                            const { getDirectP2P } = await import('../multiplayer/DirectP2P');
+                                            const d = getDirectP2P();
+                                            d.setStatusListener(setDirectStatus);
+                                            const code = await d.createHostOffer(playerName);
+                                            setDirectOffer(code);
+                                            await navigator.clipboard?.writeText(code).catch(() => {});
+                                        } catch (err: any) {
+                                            setDirectStatus('Błąd: ' + err.message);
+                                        }
+                                    }}
+                                >
+                                    1. Hostuj (kopiuj ofertę)
+                                </button>
+                                <button
+                                    className="mc-btn"
+                                    style={{ flex: 1, fontSize: '0.85em', padding: '4px 6px' }}
+                                    onClick={async () => {
+                                        if (!directInput.trim()) return;
+                                        try {
+                                            const { getDirectP2P } = await import('../multiplayer/DirectP2P');
+                                            const d = getDirectP2P();
+                                            d.setStatusListener(setDirectStatus);
+                                            const ans = await d.createClientAnswer(directInput, playerName);
+                                            setDirectAnswer(ans);
+                                            await navigator.clipboard?.writeText(ans).catch(() => {});
+                                        } catch (err: any) {
+                                            setDirectStatus('Błąd: ' + err.message);
+                                        }
+                                    }}
+                                >
+                                    2. Dołącz (oferta → odp.)
+                                </button>
+                            </div>
+                            <textarea
+                                className="mc-input"
+                                rows={2}
+                                value={directInput}
+                                onChange={(e) => setDirectInput(e.target.value)}
+                                placeholder="Wklej kod oferty lub odpowiedzi SDP..."
+                                style={{ width: '100%', fontSize: '0.8em' }}
+                            />
+                            <div style={{ display: 'flex', gap: 6 }}>
+                                <button
+                                    className="mc-btn"
+                                    disabled={!directOffer || !directInput.trim()}
+                                    style={{ flex: 1, fontSize: '0.85em', padding: '4px 6px' }}
+                                    onClick={async () => {
+                                        try {
+                                            const { getDirectP2P } = await import('../multiplayer/DirectP2P');
+                                            await getDirectP2P().acceptHostAnswer(directInput);
+                                        } catch (err: any) {
+                                            setDirectStatus('Błąd: ' + err.message);
+                                        }
+                                    }}
+                                >
+                                    3. Zatwierdź odp. (host)
+                                </button>
+                                <button
+                                    className="mc-btn"
+                                    style={{ flex: 1, fontSize: '0.85em', padding: '4px 6px' }}
+                                    onClick={() => {
+                                        useGameStore.getState().saveGame();
+                                        setPaused(false);
+                                        setLocked(false);
+                                        setScreen('multiplayer');
+                                    }}
+                                >
+                                    🚪 Menu Multiplayer
+                                </button>
+                            </div>
+                            {directAnswer && (
+                                <div style={{ color: '#9f9', fontSize: '0.78em' }}>
+                                    ✅ Skopiowano odpowiedź SDP! Wyślij ją hostowi.
+                                </div>
+                            )}
+                            {directStatus && (
+                                <div style={{ color: '#ffd', fontSize: '0.78em' }}>{directStatus}</div>
+                            )}
                         </div>
                     )}
 
@@ -124,7 +237,7 @@ const PauseMenu: React.FC = () => {
                             <div style={{ marginTop: 4 }}>
                                 1. Otwórz folder <code>server/</code><br />
                                 2. <code>npm install</code><br />
-                                3. <code>npx ts-node server.ts</code><br />
+                                3. <code>npm start</code> (uruchamia <code>server.js</code>)<br />
                                 4. Przekieruj port 3001 na routerze<br />
                                 5. Podaj IP publiczne innym graczom
                             </div>
@@ -138,7 +251,7 @@ const PauseMenu: React.FC = () => {
                 <div className="settings-compact">
                     <div className="setting-row">
                         <span>Zasięg: <strong>{settings.renderDistance}</strong> <span style={{ color: '#aaa', fontSize: '0.8em' }}>(daleki teren używa uproszczonego LOD)</span></span>
-                        <input type="range" min={2} max={32} value={settings.renderDistance}
+                        <input type="range" min={2} max={MAX_RENDER_DISTANCE} value={settings.renderDistance}
                             onChange={(e) => updateSettings({ renderDistance: +e.target.value })} className="mc-slider" />
                     </div>
                     <div className="setting-row">
@@ -178,14 +291,18 @@ const PauseMenu: React.FC = () => {
                         </div>
                     </div>
                     <div className="setting-row">
-                        <span>Grafika:</span>
+                        <span>{t('settings.graphics')}:</span>
                         <div className="mode-selector compact">
-                            {(['fast', 'fancy', 'fabulous', 'potato'] as const).map((g) => (
-                                <button key={g} className={`mode-btn sm${settings.graphics === g ? ' active' : ''}`}
-                                    onClick={() => updateSettings({ graphics: g })}>
-                                    {g === 'fast' ? '⚡' : g === 'fancy' ? '🎨' : g === 'fabulous' ? '✨' : '🥔'}
-                                </button>
-                            ))}
+                            {GRAPHICS_PROFILE_ORDER.map((g) => {
+                                const p = GRAPHICS_PROFILES[g];
+                                return (
+                                    <button key={g} className={`mode-btn sm${settings.graphics === g ? ' active' : ''}`}
+                                        title={t(p.labelKey)}
+                                        onClick={() => updateSettings({ graphics: g })}>
+                                        {p.icon}
+                                    </button>
+                                );
+                            })}
                         </div>
                     </div>
                     <div className="setting-row">
@@ -222,13 +339,6 @@ const PauseMenu: React.FC = () => {
                                 </button>
                             ))}
                         </div>
-                    </div>
-                    <div className="setting-row">
-                        <label>
-                            <input type="checkbox" checked={settings.smoothLighting}
-                                onChange={(e) => updateSettings({ smoothLighting: e.target.checked })} />
-                            Gładkie oświetlenie
-                        </label>
                     </div>
                 </div>
 

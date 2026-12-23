@@ -1,18 +1,30 @@
 import * as Comlink from 'comlink';
 import type { TerrainWorker } from './generation.worker';
-import type { ModBiomeDefinition, ModWasmApiVersion } from '../mods/types';
+import type { ModBiomeDefinition, ModBlockDefinition, ModWasmApiVersion } from '../mods/types';
 
 type WorkerCallback = (data: any) => void;
 interface WasmModConfig {
     id: string;
-    bytes: Uint8Array;
+    bytes?: Uint8Array;
     apiVersion: ModWasmApiVersion;
+    module?: WebAssembly.Module;
 }
 const TASK_CANCELLED = { cancelled: true } as const;
-const MAX_CONSECUTIVE_GENERATIONS = 2;
+const MAX_CONSECUTIVE_MESHES = 3;
 
 export let globalPool: WorkerPool | null = null;
 export const getWorkerPool = () => globalPool;
+
+interface QueuedTask {
+    id: string;
+    key: string;
+    cx: number;
+    cz: number;
+    priority: number;
+    type: 'gen' | 'mesh';
+    args: any[];
+    resolve: WorkerCallback;
+}
 
 export class WorkerPool {
     private rawWorkers: Worker[] = [];
@@ -21,16 +33,17 @@ export class WorkerPool {
     private nextWorkerIdx = 0;
     private busyWorkers = new Set<number>();
     private ready = false;
-    private taskQueue: { id: string; key: string; type: 'gen' | 'mesh'; args: any[]; resolve: WorkerCallback }[] = [];
+    private taskQueue: QueuedTask[] = [];
     private meshWaiters: Map<string, WorkerCallback[]> = new Map();
     private activeTasks = 0;
     private maxConcurrent: number;
     private poolSize: number;
     private nextMeshTaskId = 0;
-    private consecutiveGenerations = 0;
+    private consecutiveMeshes = 0;
     private seed = 0;
     private uvs: Record<string, any> | null = null;
     private biomeMods: ModBiomeDefinition[] = [];
+    private blockMods: ModBlockDefinition[] = [];
     private wasmMods: WasmModConfig[] = [];
     private fatalError: Error | null = null;
 
@@ -40,17 +53,18 @@ export class WorkerPool {
         maxConcurrent?: number,
         private onFatalError?: (error: Error) => void,
     ) {
-        // Safe cap for workers
-        this.poolSize = Math.max(1, Math.min(poolSize, 8));
+        // Scale up to 12 workers on high-core CPUs so terrain generation and meshing saturate available threads.
+        this.poolSize = Math.max(1, Math.min(poolSize, 12));
         this.maxConcurrent = Math.max(1, Math.min(this.poolSize, maxConcurrent ?? this.poolSize));
     }
 
     /** Initialize pool and seed all workers */
-    async init(seed: number, uvs: Record<string, any>, biomeMods: ModBiomeDefinition[], wasmMods: WasmModConfig[]): Promise<boolean> {
+    async init(seed: number, uvs: Record<string, any>, biomeMods: ModBiomeDefinition[], wasmMods: WasmModConfig[], blockMods: ModBlockDefinition[] = []): Promise<boolean> {
         try {
             this.seed = seed;
             this.uvs = uvs;
             this.biomeMods = biomeMods;
+            this.blockMods = blockMods;
             this.wasmMods = wasmMods;
             for (let i = 0; i < this.poolSize; i++) {
                 const worker = new this.workerConstructor();
@@ -68,6 +82,7 @@ export class WorkerPool {
                         await worker.initSeed(seed);
                         await worker.initTerrainKernel();
                         await worker.initBiomeMods(biomeMods);
+                        await worker.initBlockMods(blockMods);
                         await worker.initWasmMods(wasmMods);
                         await worker.initUVs(uvs);
                     })),
@@ -106,7 +121,7 @@ export class WorkerPool {
     }
 
     /** Submit a chunk generation task */
-    submit(cx: number, cz: number, dimension: string, callback: WorkerCallback): void {
+    submit(cx: number, cz: number, dimension: string, callback: WorkerCallback, priority: number = 0): void {
         const id = `gen:${cx},${cz}:${dimension}`;
         if (this.fatalError) {
             callback(null);
@@ -114,12 +129,12 @@ export class WorkerPool {
         }
         if (this.pending.has(id) || this.taskQueue.some((t) => t.id === id)) return;
 
-        this.taskQueue.push({ id, key: id, type: 'gen', args: [cx, cz, dimension], resolve: callback });
+        this.taskQueue.push({ id, key: id, cx, cz, priority, type: 'gen', args: [cx, cz, dimension], resolve: callback });
         this.processQueue();
     }
 
     /** Submit a meshing task */
-    async submitMesh(cx: number, cz: number, chunkData: Uint16Array, neighbors: (Uint16Array | null)[], lod: number): Promise<any> {
+    async submitMesh(cx: number, cz: number, chunkData: Uint16Array, neighbors: (Uint16Array | null)[], lod: number, priority: number = 0): Promise<any> {
         if (!this.ready) return null;
         const key = `mesh:${cx},${cz}:${lod}`;
         const id = `${key}:${this.nextMeshTaskId++}`;
@@ -137,6 +152,9 @@ export class WorkerPool {
             this.taskQueue.push({
                 id,
                 key,
+                cx,
+                cz,
+                priority,
                 type: 'mesh',
                 args: [cx, cz, chunkData, neighbors, lod],
                 resolve: (data: any) => this.resolveMeshWaiters(id, data),
@@ -153,22 +171,46 @@ export class WorkerPool {
         this.meshWaiters.delete(id);
     }
 
-    private takeNextTask() {
-        if (this.taskQueue.length === 0) return null;
-        const genIndex = this.taskQueue.findIndex((task) => task.type === 'gen');
-        const meshIndex = this.taskQueue.findIndex((task) => task.type === 'mesh');
+    private takeBestIndex(type: 'gen' | 'mesh'): number {
+        let bestIdx = -1;
+        let bestPriority = Infinity;
+        for (let i = 0; i < this.taskQueue.length; i++) {
+            const task = this.taskQueue[i];
+            if (task.type !== type) continue;
+            if (task.priority < bestPriority) {
+                bestPriority = task.priority;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
 
-        if (meshIndex >= 0 && (genIndex < 0 || this.consecutiveGenerations >= MAX_CONSECUTIVE_GENERATIONS)) {
-            this.consecutiveGenerations = 0;
+    private takeNextTask(): QueuedTask | null {
+        if (this.taskQueue.length === 0) return null;
+        const meshIndex = this.takeBestIndex('mesh');
+        const genIndex = this.takeBestIndex('gen');
+
+        // Favor meshing already-generated chunks so visible terrain pops in immediately,
+        // while guaranteeing generation still makes steady progress.
+        if (meshIndex >= 0 && (genIndex < 0 || this.consecutiveMeshes < MAX_CONSECUTIVE_MESHES)) {
+            this.consecutiveMeshes++;
             return this.taskQueue.splice(meshIndex, 1)[0];
         }
         if (genIndex >= 0) {
-            this.consecutiveGenerations++;
+            this.consecutiveMeshes = 0;
             return this.taskQueue.splice(genIndex, 1)[0];
         }
 
-        this.consecutiveGenerations = 0;
+        this.consecutiveMeshes = 0;
         return this.taskQueue.shift()!;
+    }
+
+    /** Re-score queued gen and mesh tasks toward the player's current position and view direction. */
+    updatePriorities(scorer: (cx: number, cz: number) => number): void {
+        for (let i = 0; i < this.taskQueue.length; i++) {
+            const task = this.taskQueue[i];
+            task.priority = scorer(task.cx, task.cz);
+        }
     }
 
     private async processQueue() {
@@ -217,6 +259,7 @@ export class WorkerPool {
         await proxy.initSeed(this.seed);
         await proxy.initTerrainKernel();
         await proxy.initBiomeMods(this.biomeMods);
+        await proxy.initBlockMods(this.blockMods);
         await proxy.initWasmMods(this.wasmMods);
         if (this.uvs) await proxy.initUVs(this.uvs);
     }
@@ -307,26 +350,24 @@ export class WorkerPool {
     }
 
     /**
-     * Remove queued generation tasks that are no longer in the active chunk keys.
+     * Remove queued generation and meshing tasks that are no longer in the active chunk keys.
      * Prevents worker lock-ups and memory leaks when the player is moving fast.
      */
     cancelStale(activeKeys: Set<string>): void {
         this.taskQueue = this.taskQueue.filter(task => {
-            if (task.type === 'gen') {
-                // Determine the chunk key from the task's arguments
-                const key = `${task.args[0]},${task.args[1]}`;
-                if (!activeKeys.has(key)) {
+            const key = `${task.cx},${task.cz}`;
+            if (!activeKeys.has(key)) {
+                if (task.type === 'gen') {
                     // Notify World so it removes its pending flag. Otherwise
                     // this chunk can never be queued again after becoming visible.
                     task.resolve(TASK_CANCELLED);
-                    return false;
+                } else {
+                    task.resolve(null);
                 }
+                return false;
             }
             return true;
         });
-
-        // The primary goal is unblocking the queue from stale chunks without
-        // leaving the corresponding World-side requests stuck as pending.
     }
 
     terminate(): void {

@@ -1719,6 +1719,22 @@ function drawBlockTexture(ctx: CanvasRenderingContext2D, blockId: number, face: 
             return;
         }
         case BlockType.TUFF: drawTuff(ctx, seed); return;
+        case BlockType.POLISHED_TUFF:
+            drawTuff(ctx, seed);
+            drawInnerEdge(ctx, [92, 93, 89]);
+            return;
+        case BlockType.TUFF_BRICKS:
+            drawTuff(ctx, seed);
+            drawStoneBricks(ctx, false, seed, true);
+            return;
+        case BlockType.CHISELED_TUFF:
+            drawTuff(ctx, seed);
+            ctx.strokeStyle = 'rgba(32, 34, 33, 0.8)';
+            ctx.strokeRect(3, 3, 10, 10);
+            ctx.strokeRect(5, 5, 6, 6);
+            ctx.fillStyle = '#9b9b93';
+            ctx.fillRect(7, 7, 2, 2);
+            return;
         case BlockType.CALCITE: drawCalcite(ctx, seed); return;
         case BlockType.AMETHYST_BLOCK:
         case BlockType.BUDDING_AMETHYST:
@@ -1758,7 +1774,32 @@ function drawBlockTexture(ctx: CanvasRenderingContext2D, blockId: number, face: 
         case BlockType.NETHER_WART_BLOCK: fillNoise(ctx, [115, 11, 11], 20, seed); return;
 
         case BlockType.MUD: drawMud(ctx, seed); return;
+        case BlockType.PACKED_MUD:
+            drawMud(ctx, seed);
+            drawInnerEdge(ctx, [119, 88, 65]);
+            return;
         case BlockType.MUD_BRICKS: drawMudBricks(ctx, seed); return;
+        case BlockType.COARSE_DIRT:
+            fillNoise(ctx, [112, 82, 54], 26, seed);
+            for (let i = 0; i < 10; i++) {
+                const x = (sRng(seed + i * 13)() * 16) | 0;
+                const y = (sRng(seed + i * 31 + 1)() * 16) | 0;
+                px(ctx, x, y, 65, 53, 38);
+            }
+            return;
+        case BlockType.ROOTED_DIRT:
+            fillNoise(ctx, [112, 82, 54], 18, seed);
+            if (face !== 'top') {
+                for (let i = 0; i < 5; i++) {
+                    const x = 2 + ((sRng(seed + i * 17)() * 12) | 0);
+                    ctx.strokeStyle = 'rgba(180, 142, 91, 0.8)';
+                    ctx.beginPath();
+                    ctx.moveTo(x, 1);
+                    ctx.lineTo(x + ((i % 2) ? 2 : -2), 15);
+                    ctx.stroke();
+                }
+            }
+            return;
         case BlockType.CHERRY_LOG:
             if (face === 'top' || face === 'bottom') drawLogTop(ctx, [77, 59, 59], [234, 176, 190], seed);
             else drawOakLogSide(ctx, seed);
@@ -2630,10 +2671,15 @@ export function getBlockIcon(blockId: number): string {
 // ─── Texture Atlas System ────────────────────────────────
 
 const SLOT_SIZE = 64;
+// Leave a mip-safe gutter around each face. Edge pixels are extended into it
+// so lower mip levels never blend a block face with the next atlas entry.
+const SLOT_GUTTER = 16;
+const SLOT_PITCH = SLOT_SIZE + SLOT_GUTTER * 2;
 // Keep one 64px slot per block face while avoiding a mostly empty 4096²
-// canvas. With 319 registered IDs this is 44x44 slots (2816² pixels).
-const SLOTS_PER_ROW = Math.ceil(Math.sqrt(Object.keys(BLOCK_DATA).length * 6));
-const ATLAS_SIZE = SLOTS_PER_ROW * SLOT_SIZE;
+// canvas. Reserve room for the mod block ID range before creating the atlas;
+// every block needs six face slots and the atlas cannot grow after UVs are sent.
+const SLOTS_PER_ROW = Math.ceil(Math.sqrt((Object.keys(BLOCK_DATA).length + 128) * 6));
+const ATLAS_SIZE = SLOTS_PER_ROW * SLOT_PITCH;
 const TEXTURE_FACES = ['top', 'bottom', 'front', 'back', 'left', 'right'] as const;
 
 interface AtlasUV {
@@ -2644,11 +2690,105 @@ interface AtlasUV {
 }
 
 let atlasTexture: THREE.CanvasTexture | null = null;
+let atlasBlockSignature = '';
 const atlasUVs = new Map<string, AtlasUV>();
 const atlasSlots = new Map<string, { x: number; y: number }>();
 const originalModdedSlots = new Map<string, ImageData>();
+let atlasEdgeCanvas: HTMLCanvasElement | null = null;
+
+function extendAtlasSlotEdges(canvas: HTMLCanvasElement, x: number, y: number): void {
+    const gutter = SLOT_GUTTER;
+    const edge = atlasEdgeCanvas ?? (atlasEdgeCanvas = document.createElement('canvas'));
+    if (edge.width !== SLOT_SIZE || edge.height !== SLOT_SIZE) {
+        edge.width = SLOT_SIZE;
+        edge.height = SLOT_SIZE;
+    }
+    const edgeCtx = edge.getContext('2d');
+    const ctx = canvas.getContext('2d');
+    if (!edgeCtx || !ctx) return;
+    edgeCtx.imageSmoothingEnabled = false;
+    edgeCtx.drawImage(canvas, x, y, SLOT_SIZE, SLOT_SIZE, 0, 0, SLOT_SIZE, SLOT_SIZE);
+    // Extend all four edges and corners. These pixels are only sampled by
+    // mipmaps; the face UVs remain inset inside the 64px image.
+    ctx.drawImage(edge, 0, 0, 1, SLOT_SIZE, x - gutter, y, gutter, SLOT_SIZE);
+    ctx.drawImage(edge, SLOT_SIZE - 1, 0, 1, SLOT_SIZE, x + SLOT_SIZE, y, gutter, SLOT_SIZE);
+    ctx.drawImage(edge, 0, 0, SLOT_SIZE, 1, x, y - gutter, SLOT_SIZE, gutter);
+    ctx.drawImage(edge, 0, SLOT_SIZE - 1, SLOT_SIZE, 1, x, y + SLOT_SIZE, SLOT_SIZE, gutter);
+    ctx.drawImage(edge, 0, 0, 1, 1, x - gutter, y - gutter, gutter, gutter);
+    ctx.drawImage(edge, SLOT_SIZE - 1, 0, 1, 1, x + SLOT_SIZE, y - gutter, gutter, gutter);
+    ctx.drawImage(edge, 0, SLOT_SIZE - 1, 1, 1, x - gutter, y + SLOT_SIZE, gutter, gutter);
+    ctx.drawImage(edge, SLOT_SIZE - 1, SLOT_SIZE - 1, 1, 1, x + SLOT_SIZE, y + SLOT_SIZE, gutter, gutter);
+}
+
+/** Add restrained material detail at atlas resolution instead of enlarging the
+ * 16px source art. This keeps Minecraft's block language while adding real
+ * 64px surface information that survives close viewing. */
+function addHighResolutionSurfaceDetail(
+    ctx: CanvasRenderingContext2D,
+    blockId: number,
+    face: typeof TEXTURE_FACES[number],
+    seed: number,
+): void {
+    const info = BLOCK_DATA[blockId];
+    if (!info || info.isItem || info.transparent) return;
+
+    const rng = sRng(seed ^ (blockId * 7919) ^ (face.charCodeAt(0) * 104729));
+    const name = info.name.toLocaleLowerCase('pl-PL');
+    const isStone = /kamień|kamien|bruk|ruda|granit|dioryt|andezyt|tuf|łupk|cegł|mur/.test(name);
+    const isWood = /pień|pien|drewno|deski|bambus|łodyga/.test(name);
+    const isSoil = /ziemia|gleba|piasek|żwir|zwir|glina|błoto|bloto/.test(name);
+    const isFoliage = /liść|lisc|trawa|kwiat|mch|azale|wodorost/.test(name);
+
+    if (isWood) {
+        // Fine vertical fibers, kept faint so the existing grain remains clear.
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 5; i++) {
+            const x = 4 + rng() * 56;
+            const drift = (rng() - 0.5) * 5;
+            ctx.strokeStyle = i % 2 ? 'rgba(255,220,165,0.12)' : 'rgba(30,18,8,0.14)';
+            ctx.beginPath();
+            ctx.moveTo(x, 2 + rng() * 8);
+            ctx.quadraticCurveTo(x + drift, 32, x + drift * 0.5, 62 - rng() * 8);
+            ctx.stroke();
+        }
+    }
+
+    const flecks = isStone ? 46 : isSoil ? 58 : isFoliage ? 38 : 28;
+    for (let i = 0; i < flecks; i++) {
+        const x = 2 + rng() * 60;
+        const y = 2 + rng() * 60;
+        const size = isStone && rng() > 0.82 ? 2 : 1;
+        const light = rng() > 0.52;
+        const alpha = isFoliage ? 0.09 : isStone ? 0.11 : 0.08;
+        ctx.fillStyle = light
+            ? `rgba(255,255,255,${alpha})`
+            : `rgba(20,16,12,${alpha + 0.02})`;
+        ctx.fillRect(x | 0, y | 0, size, size);
+    }
+
+    if (isStone && face !== 'top' && rng() > 0.3) {
+        // Short, broken mineral seams rather than a repeated full-width stripe.
+        const x = 8 + rng() * 48;
+        const y = 8 + rng() * 48;
+        ctx.strokeStyle = 'rgba(18,18,20,0.16)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + (rng() - 0.5) * 10, y + 3 + rng() * 5);
+        ctx.lineTo(x + (rng() - 0.5) * 14, y + 7 + rng() * 7);
+        ctx.stroke();
+    }
+}
 
 export function getAtlasTexture(): THREE.CanvasTexture {
+    const blockSignature = Object.keys(BLOCK_DATA).sort((a, b) => Number(a) - Number(b)).join(',');
+    if (atlasTexture && blockSignature !== atlasBlockSignature) {
+        atlasTexture.dispose();
+        atlasTexture = null;
+        atlasUVs.clear();
+        atlasSlots.clear();
+        originalModdedSlots.clear();
+    }
     if (atlasTexture) return atlasTexture;
 
     // Create Atlas
@@ -2677,8 +2817,8 @@ export function getAtlasTexture(): THREE.CanvasTexture {
         const col = currentSlot % SLOTS_PER_ROW;
         const row = Math.floor(currentSlot / SLOTS_PER_ROW);
 
-        const pxX = col * SLOT_SIZE;
-        const pxY = row * SLOT_SIZE;
+        const pxX = col * SLOT_PITCH + SLOT_GUTTER;
+        const pxY = row * SLOT_PITCH + SLOT_GUTTER;
         atlasSlots.set(key, { x: pxX, y: pxY });
 
         ctx.save();
@@ -2701,20 +2841,14 @@ export function getAtlasTexture(): THREE.CanvasTexture {
         // Return to 1:1 scale to add HD noise overlay
         ctx.scale(0.25, 0.25);
 
-        // Add deterministic high-res procedural noise overlay
+        // Add deterministic material-specific detail at the atlas resolution.
         if (addOverlay) {
-            const noiseRng = sRng(currentSlot + 999);
-            // Base textures already carry material noise. A light high-res
-            // grain helps avoid a sterile look without millions of canvas ops.
-            for (let i = 0; i < 64; i++) {
-                ctx.fillStyle = `rgba(255, 255, 255, 0.03)`;
-                ctx.fillRect((noiseRng() * 64) | 0, (noiseRng() * 64) | 0, 1, 1);
-                ctx.fillStyle = `rgba(0, 0, 0, 0.04)`;
-                ctx.fillRect((noiseRng() * 64) | 0, (noiseRng() * 64) | 0, 1, 1);
-            }
+            const [blockIdText, faceName] = key.split('_');
+            addHighResolutionSurfaceDetail(ctx, Number(blockIdText), faceName as typeof TEXTURE_FACES[number], currentSlot + 999);
         }
 
         ctx.restore();
+        extendAtlasSlotEdges(canvas, pxX, pxY);
 
         // Calculate UVs (bottom-left origin for Three.js, but canvas is top-left)
         // Add more padding (1.5px) to prevent bleeding on the high-res 4096px atlas
@@ -2737,7 +2871,7 @@ export function getAtlasTexture(): THREE.CanvasTexture {
 
         for (const face of faces) {
             const cacheKey = `${id}_${face}`;
-            const disableOverlay = id === BlockType.GRASS;
+            const disableOverlay = id === BlockType.GRASS || blockInfo?.isItem;
             assignSlot(
                 cacheKey,
                 (c) => drawBlockTexture(c, id, face, id),
@@ -2750,10 +2884,11 @@ export function getAtlasTexture(): THREE.CanvasTexture {
     });
 
     atlasTexture = new THREE.CanvasTexture(canvas);
+    atlasBlockSignature = blockSignature;
     atlasTexture.magFilter = THREE.NearestFilter;
-    atlasTexture.minFilter = THREE.NearestFilter;
-    atlasTexture.generateMipmaps = false;
-    atlasTexture.anisotropy = 1;
+    atlasTexture.minFilter = THREE.NearestMipmapLinearFilter;
+    atlasTexture.generateMipmaps = true;
+    atlasTexture.anisotropy = 8;
     atlasTexture.colorSpace = THREE.SRGBColorSpace;
     atlasTexture.premultiplyAlpha = false;
     atlasTexture.wrapS = THREE.ClampToEdgeWrapping;
@@ -2787,7 +2922,10 @@ export async function applyModTextureOverrides(overrides: ModTextureAsset[]): Pr
 
     for (const [key, imageData] of originalModdedSlots) {
         const slot = atlasSlots.get(key);
-        if (slot) context.putImageData(imageData, slot.x, slot.y);
+        if (slot) {
+            context.putImageData(imageData, slot.x, slot.y);
+            extendAtlasSlotEdges(canvas, slot.x, slot.y);
+        }
     }
     originalModdedSlots.clear();
     texture.needsUpdate = true;
@@ -2839,6 +2977,7 @@ export async function applyModTextureOverrides(overrides: ModTextureAsset[]): Pr
             context.clearRect(slot.x, slot.y, SLOT_SIZE, SLOT_SIZE);
             context.imageSmoothingEnabled = false;
             context.drawImage(bitmap, slot.x, slot.y, SLOT_SIZE, SLOT_SIZE);
+            extendAtlasSlotEdges(canvas, slot.x, slot.y);
         }
         texture.needsUpdate = true;
     } finally {

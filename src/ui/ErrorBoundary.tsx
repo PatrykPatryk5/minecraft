@@ -89,6 +89,19 @@ class ErrorBoundary extends React.Component<Props, State> {
                             🔄 Spróbuj ponownie
                         </button>
                         <button
+                            onClick={() => {
+                                const text = `${this.state.error?.message ?? 'Unknown error'}\n\n${this.state.error?.stack ?? ''}`;
+                                void navigator.clipboard?.writeText(text).catch(() => {});
+                            }}
+                            style={{
+                                background: '#264', color: '#fff', border: 'none',
+                                padding: '10px 24px', fontFamily: 'inherit', fontSize: 10,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            📋 Kopiuj błąd
+                        </button>
+                        <button
                             onClick={() => window.location.reload()}
                             style={{
                                 background: '#a42', color: '#fff', border: 'none',

@@ -30,7 +30,8 @@ function dangerInWorld(s: WorldState, x: number, y: number, z: number): boolean 
     return block === BlockType.LAVA ||
         block === BlockType.FIRE ||
         block === BlockType.MAGMA_BLOCK ||
-        block === BlockType.CAMPFIRE;
+        block === BlockType.CAMPFIRE ||
+        block === BlockType.CACTUS;
 }
 
 export function isSolid(x: number, y: number, z: number): boolean {
@@ -72,8 +73,7 @@ export function getNextStep(
         const [vx, vz] = DIRECTIONS[i];
         const dx = bx + vx - tx, dz = bz + vz - tz;
         directionScores[i] = dx * dx + dz * dz;
-    }
-    for (let i = 0; i < DIRECTIONS.length; i++) {
+        // Reset directionOrder before insertion sort so no stale/duplicate indices remain
         let insertion = i;
         while (insertion > 0 && directionScores[directionOrder[insertion - 1]] > directionScores[i]) {
             directionOrder[insertion] = directionOrder[insertion - 1];

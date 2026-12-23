@@ -15,6 +15,7 @@
  */
 
 import useGameStore from '../store/gameStore';
+import { BLOCK_DATA } from '../core/blockTypes';
 
 let audioCtx: AudioContext | null = null;
 let masterGain: GainNode | null = null;
@@ -30,6 +31,91 @@ let environmentalFilter: BiquadFilterNode | null = null;
 let reverbNode: ConvolverNode | null = null;
 let reverbGain: GainNode | null = null;
 let dryGain: GainNode | null = null;
+
+// Shared pre-generated white noise buffer (eliminates per-sound buffer allocations & GC)
+let sharedNoiseBuffer: AudioBuffer | null = null;
+const activeSoundCounts = new Map<string, number>();
+const lastSoundPlayedAt = new Map<string, number>();
+const MIN_SOUND_INTERVAL_MS = 28;
+const MAX_CONCURRENT_PER_TYPE = 6;
+
+// Experimental real MP3/audio file overrides (similar to experimental PNG mod textures)
+const customSfxBuffers = new Map<string, AudioBuffer>();
+const customMusicBuffers = new Map<string, AudioBuffer>();
+const MAX_CUSTOM_AUDIO_BYTES = 16 * 1024 * 1024; // 16 MiB safety cap per file
+
+export async function registerCustomAudioOverride(type: SoundType, bytes: Uint8Array): Promise<boolean> {
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_CUSTOM_AUDIO_BYTES) {
+        console.warn(`[Audio] Rejected custom MP3 for "${type}" (size=${bytes.byteLength} bytes).`);
+        return false;
+    }
+    try {
+        const ctx = getCtx();
+        // Copy into a fresh ArrayBuffer because decodeAudioData detaches its input buffer.
+        const copy = bytes.slice().buffer;
+        const decoded = await ctx.decodeAudioData(copy);
+        customSfxBuffers.set(type, decoded);
+        console.info(`[Audio] Loaded experimental MP3 override for "${type}" (${decoded.duration.toFixed(2)}s).`);
+        return true;
+    } catch (error) {
+        console.warn(`[Audio] Failed to decode experimental MP3 for "${type}":`, error);
+        return false;
+    }
+}
+
+export async function loadCustomAudioUrl(type: SoundType, url: string): Promise<boolean> {
+    try {
+        const response = await fetch(url);
+        if (!response.ok) return false;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return registerCustomAudioOverride(type, bytes);
+    } catch (error) {
+        console.warn(`[Audio] Failed to fetch custom MP3 "${url}" for "${type}":`, error);
+        return false;
+    }
+}
+
+export async function registerCustomMusicTrack(id: string, bytes: Uint8Array): Promise<boolean> {
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_CUSTOM_AUDIO_BYTES) return false;
+    try {
+        const ctx = getCtx();
+        const decoded = await ctx.decodeAudioData(bytes.slice().buffer);
+        customMusicBuffers.set(id, decoded);
+        console.info(`[Audio] Loaded experimental MP3 music track "${id}" (${decoded.duration.toFixed(2)}s).`);
+        return true;
+    } catch (error) {
+        console.warn(`[Audio] Failed to decode custom MP3 music "${id}":`, error);
+        return false;
+    }
+}
+
+export function playCustomMusicTrack(id: string, loop = true): boolean {
+    const buffer = customMusicBuffers.get(id);
+    if (!buffer) return false;
+    try {
+        const ctx = getCtx();
+        if (!musicGain) return false;
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        src.loop = loop;
+        src.connect(musicGain);
+        src.start();
+        currentDiscSources.add(src);
+        src.onended = () => currentDiscSources.delete(src);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+export function getCustomAudioOverrides(): string[] {
+    return Array.from(customSfxBuffers.keys());
+}
+
+export function clearCustomAudioOverrides(): void {
+    customSfxBuffers.clear();
+    customMusicBuffers.clear();
+}
 
 function getCtx(): AudioContext {
     if (!audioCtx) {
@@ -125,13 +211,21 @@ export function setMusicVolume(v: number): void {
 }
 
 // ─── Noise Helpers ───────────────────────────────────────
+function ensureNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (!sharedNoiseBuffer || sharedNoiseBuffer.sampleRate !== ctx.sampleRate) {
+        const sr = ctx.sampleRate;
+        const buf = ctx.createBuffer(1, sr * 4, sr);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+        sharedNoiseBuffer = buf;
+    }
+    return sharedNoiseBuffer;
+}
+
 function createNoise(ctx: AudioContext, duration: number): AudioBufferSourceNode {
-    const sr = ctx.sampleRate;
-    const buf = ctx.createBuffer(1, sr * duration, sr);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = ensureNoiseBuffer(ctx);
+    src.loop = duration > 4;
     return src;
 }
 
@@ -151,7 +245,64 @@ export type SoundType =
     | 'explode' | 'bow' | 'pop' | 'fuse'
     | 'anvil' | 'xp' | 'fireball' | 'portal'
     | 'piston_out' | 'piston_in' | 'gravel' | 'roar'
-    | 'grass_step' | 'stone_step' | 'wood_step' | 'sand_step' | 'slime_step';
+    | 'grass_step' | 'stone_step' | 'wood_step' | 'sand_step' | 'slime_step'
+    | 'stone_break' | 'wood_break' | 'grass_break' | 'sand_break' | 'glass_break'
+    | 'metal_break' | 'leaves_break' | 'snow_break' | 'wool_break'
+    | 'netherrack_break' | 'obsidian_break' | 'amethyst_break'
+    | 'villager_hmm' | 'witch_laugh' | 'golem_hit' | 'crossbow';
+
+export function getBlockSoundType(blockId: number, action: 'break' | 'place' = 'break'): SoundType {
+    const id = blockId & 0x0FFF;
+    const data = BLOCK_DATA[id];
+    const name = (data?.name ?? '').toLowerCase();
+
+    if (name.includes('amethyst') || name.includes('ametyst') || name.includes('crystal') || name.includes('kryształ')) {
+        return 'amethyst_break';
+    }
+    if (name.includes('obsidian') || name.includes('obsydian') || name.includes('bedrock') || name.includes('cry')) {
+        return 'obsidian_break';
+    }
+    if (name.includes('glass') || name.includes('szkł') || name.includes('glowstone') || name.includes('sea lantern') || name.includes('latarnia morska') || name.includes('lamp')) {
+        return 'glass_break';
+    }
+    if (name.includes('wool') || name.includes('wełn') || name.includes('carpet') || name.includes('dywan') || name.includes('bed') || name.includes('łóżk')) {
+        return 'wool_break';
+    }
+    if (name.includes('snow') || name.includes('śnieg') || name.includes('ice') || name.includes('lód') || name.includes('lod')) {
+        return 'snow_break';
+    }
+    if (name.includes('leaves') || name.includes('liść') || name.includes('liści') || name.includes('vine') || name.includes('pnącz') || name.includes('moss') || name.includes('mech') || name.includes('flower') || name.includes('kwiat') || name.includes('azalea') || name.includes('fern') || name.includes('sapling') || name.includes('sadzonk')) {
+        return 'leaves_break';
+    }
+    if (name.includes('sand') || name.includes('piasek') || name.includes('gravel') || name.includes('żwir') || name.includes('clay') || name.includes('glin') || name.includes('soul soil') || name.includes('soul sand')) {
+        return 'sand_break';
+    }
+    if (name.includes('grass') || name.includes('traw') || name.includes('dirt') || name.includes('ziem') || name.includes('farmland') || name.includes('mycel') || name.includes('podzol') || name.includes('mud') || name.includes('błot')) {
+        return 'grass_break';
+    }
+    if (name.includes('iron') || name.includes('żelaz') || name.includes('gold') || name.includes('złot') || name.includes('copper') || name.includes('miedź') || name.includes('miedz') || name.includes('anvil') || name.includes('kowadł') || name.includes('chain') || name.includes('lantern') || name.includes('netherite') || name.includes('diamond') || name.includes('diament') || name.includes('emerald') || name.includes('szmaragd')) {
+        return 'metal_break';
+    }
+    if (name.includes('nether') || name.includes('basalt') || name.includes('blackstone') || name.includes('magma')) {
+        return 'netherrack_break';
+    }
+    if (data?.tool === 'axe' || name.includes('wood') || name.includes('drewn') || name.includes('log') || name.includes('pień') || name.includes('plank') || name.includes('desk') || name.includes('chest') || name.includes('skrzyn') || name.includes('crafting') || name.includes('door') || name.includes('drzwi') || name.includes('fence') || name.includes('płot') || name.includes('bamboo') || name.includes('bambus') || name.includes('bookshelf')) {
+        return 'wood_break';
+    }
+    if (data?.tool === 'shovel') {
+        return 'grass_break';
+    }
+    return action === 'break' ? 'stone_break' : 'place';
+}
+
+export function playBlockBreakSound(blockId: number, pos?: [number, number, number]): void {
+    playSound(getBlockSoundType(blockId, 'break'), pos);
+}
+
+export function playBlockPlaceSound(blockId: number, pos?: [number, number, number]): void {
+    const t = getBlockSoundType(blockId, 'place');
+    playSound(t === 'stone_break' ? 'place' : t, pos);
+}
 
 // ─── 3D Audio Listener ───────────────────────────────────
 export function updateListener(x: number, y: number, z: number, fx: number, fy: number, fz: number): void {
@@ -170,12 +321,27 @@ export function updateListener(x: number, y: number, z: number, fx: number, fy: 
 
 export function playSound(type: SoundType, pos?: [number, number, number]): void {
     try {
+        // Throttle rapid duplicate bursts & cap polyphony per type to prevent crackling/stutter
+        const nowMs = performance.now();
+        const prevMs = lastSoundPlayedAt.get(type) ?? 0;
+        if (nowMs - prevMs < MIN_SOUND_INTERVAL_MS) return;
+        const concurrent = activeSoundCounts.get(type) ?? 0;
+        if (concurrent >= MAX_CONCURRENT_PER_TYPE) return;
+        lastSoundPlayedAt.set(type, nowMs);
+        activeSoundCounts.set(type, concurrent + 1);
+        setTimeout(() => {
+            const cur = activeSoundCounts.get(type) ?? 1;
+            activeSoundCounts.set(type, Math.max(0, cur - 1));
+        }, type === 'explode' || type === 'roar' || type === 'fuse' ? 900 : 220);
+
         const ctx = getCtx();
         if (!masterGain) return;
-        const mg = masterGain;
+        // Route SFX through environmentalFilter so underwater lowpass & cave reverb ACTUALLY apply!
+        const sfxBus: AudioNode = environmentalFilter ?? masterGain;
+        const mg = sfxBus;
         const now = ctx.currentTime;
 
-        let output: AudioNode = mg;
+        let output: AudioNode = sfxBus;
         if (pos) {
             const panner = ctx.createPanner();
             panner.panningModel = 'HRTF';
@@ -186,8 +352,22 @@ export function playSound(type: SoundType, pos?: [number, number, number]): void
             panner.positionX.value = pos[0];
             panner.positionY.value = pos[1];
             panner.positionZ.value = pos[2];
-            panner.connect(mg);
+            panner.connect(sfxBus);
             output = panner;
+            // Disconnect panner after sound tail finishes to avoid leaking audio graph nodes
+            setTimeout(() => {
+                try { panner.disconnect(); } catch { /* ignore */ }
+            }, 4500);
+        }
+
+        // Fast path: play experimental real MP3 override if loaded for this SoundType
+        const customBuffer = customSfxBuffers.get(type);
+        if (customBuffer) {
+            const src = ctx.createBufferSource();
+            src.buffer = customBuffer;
+            src.connect(output);
+            src.start(now);
+            return;
         }
 
         switch (type) {
@@ -518,6 +698,66 @@ export function playSound(type: SoundType, pos?: [number, number, number]): void
                 osc.start(now); osc.stop(now + 0.2);
                 break;
             }
+            case 'villager_hmm': {
+                // Classic nasal Minecraft villager murmur
+                const osc = createTone(ctx, 185 + Math.random() * 45, 0.28, 'sawtooth');
+                osc.frequency.linearRampToValueAtTime(160 + Math.random() * 25, now + 0.25);
+                const bp = ctx.createBiquadFilter();
+                bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = 4;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.01, now);
+                env.gain.linearRampToValueAtTime(0.18, now + 0.04);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.26);
+                osc.connect(bp).connect(env).connect(output);
+                osc.start(now); osc.stop(now + 0.28);
+                break;
+            }
+            case 'witch_laugh': {
+                // Cackling witch laugh when throwing potions
+                for (let i = 0; i < 3; i++) {
+                    const t = now + i * 0.09;
+                    const osc = createTone(ctx, 480 + i * 55 + Math.random() * 40, 0.08, 'triangle');
+                    osc.frequency.exponentialRampToValueAtTime(360, t + 0.07);
+                    const env = ctx.createGain();
+                    env.gain.setValueAtTime(0.16, t);
+                    env.gain.exponentialRampToValueAtTime(0.005, t + 0.075);
+                    osc.connect(env).connect(output);
+                    osc.start(t); osc.stop(t + 0.08);
+                }
+                break;
+            }
+            case 'golem_hit': {
+                // Heavy iron slam when launching a hostile mob
+                const osc = createTone(ctx, 95, 0.22, 'triangle');
+                osc.frequency.exponentialRampToValueAtTime(38, now + 0.2);
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.55, now);
+                env.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+                const noise = createNoise(ctx, 0.14);
+                const bp = ctx.createBiquadFilter();
+                bp.type = 'bandpass'; bp.frequency.value = 950; bp.Q.value = 2.5;
+                const nEnv = ctx.createGain();
+                nEnv.gain.setValueAtTime(0.32, now);
+                nEnv.gain.exponentialRampToValueAtTime(0.005, now + 0.12);
+                osc.connect(env).connect(output);
+                noise.connect(bp).connect(nEnv).connect(output);
+                osc.start(now); osc.stop(now + 0.22);
+                noise.start(now); noise.stop(now + 0.14);
+                break;
+            }
+            case 'crossbow': {
+                // Crisp mechanical snap for Pillager crossbow
+                const osc = createTone(ctx, 420, 0.1, 'square');
+                osc.frequency.exponentialRampToValueAtTime(140, now + 0.09);
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.22, now);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.09);
+                const hp = ctx.createBiquadFilter();
+                hp.type = 'highpass'; hp.frequency.value = 350;
+                osc.connect(hp).connect(env).connect(output);
+                osc.start(now); osc.stop(now + 0.1);
+                break;
+            }
             case 'pop': {
                 // Item pop (pickup)
                 const osc = createTone(ctx, 500, 0.08, 'sine');
@@ -596,7 +836,7 @@ export function playSound(type: SoundType, pos?: [number, number, number]): void
                 const env = ctx.createGain();
                 env.gain.setValueAtTime(0.3, now);
                 env.gain.linearRampToValueAtTime(0, now + 0.15);
-                osc.connect(env).connect(mg);
+                osc.connect(env).connect(output);
                 osc.start(now); osc.stop(now + 0.2);
                 break;
             }
@@ -643,6 +883,189 @@ export function playSound(type: SoundType, pos?: [number, number, number]): void
                 noise.start(now); noise.stop(now + 4.0);
                 break;
             }
+            case 'stone_break': {
+                const noise = createNoise(ctx, 0.14);
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 520 + Math.random() * 180;
+                filter.Q.value = 1.4;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.38, now);
+                env.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+                const thud = createTone(ctx, 110 + Math.random() * 25, 0.1, 'triangle');
+                const tEnv = ctx.createGain();
+                tEnv.gain.setValueAtTime(0.24, now);
+                tEnv.gain.exponentialRampToValueAtTime(0.005, now + 0.09);
+                noise.connect(filter).connect(env).connect(output);
+                thud.connect(tEnv).connect(output);
+                noise.start(now); noise.stop(now + 0.14);
+                thud.start(now); thud.stop(now + 0.1);
+                break;
+            }
+            case 'wood_break': {
+                const noise = createNoise(ctx, 0.12);
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 340 + Math.random() * 140;
+                filter.Q.value = 2.6;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.36, now);
+                env.gain.exponentialRampToValueAtTime(0.01, now + 0.11);
+                const knock = createTone(ctx, 195 + Math.random() * 55, 0.09, 'sine');
+                knock.frequency.exponentialRampToValueAtTime(95, now + 0.08);
+                const kEnv = ctx.createGain();
+                kEnv.gain.setValueAtTime(0.28, now);
+                kEnv.gain.exponentialRampToValueAtTime(0.005, now + 0.09);
+                noise.connect(filter).connect(env).connect(output);
+                knock.connect(kEnv).connect(output);
+                noise.start(now); noise.stop(now + 0.12);
+                knock.start(now); knock.stop(now + 0.09);
+                break;
+            }
+            case 'grass_break': {
+                const noise = createNoise(ctx, 0.14);
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 1100 + Math.random() * 450;
+                filter.Q.value = 0.8;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.28, now);
+                env.gain.exponentialRampToValueAtTime(0.01, now + 0.13);
+                noise.connect(filter).connect(env).connect(output);
+                noise.start(now); noise.stop(now + 0.14);
+                break;
+            }
+            case 'sand_break': {
+                const noise = createNoise(ctx, 0.16);
+                const filter = ctx.createBiquadFilter();
+                filter.type = 'bandpass';
+                filter.frequency.value = 1550 + Math.random() * 550;
+                filter.Q.value = 0.9;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.24, now);
+                env.gain.exponentialRampToValueAtTime(0.008, now + 0.14);
+                noise.connect(filter).connect(env).connect(output);
+                noise.start(now); noise.stop(now + 0.16);
+                break;
+            }
+            case 'glass_break': {
+                const noise = createNoise(ctx, 0.24);
+                const hp = ctx.createBiquadFilter();
+                hp.type = 'highpass';
+                hp.frequency.value = 2600;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.32, now);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.2);
+                noise.connect(hp).connect(env).connect(output);
+                noise.start(now); noise.stop(now + 0.24);
+                for (let i = 0; i < 3; i++) {
+                    const ping = createTone(ctx, 2200 + Math.random() * 2400, 0.14, 'sine');
+                    const pEnv = ctx.createGain();
+                    const t = now + i * 0.025;
+                    pEnv.gain.setValueAtTime(0.14, t);
+                    pEnv.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+                    ping.connect(pEnv).connect(output);
+                    ping.start(t); ping.stop(t + 0.14);
+                }
+                break;
+            }
+            case 'metal_break': {
+                const osc1 = createTone(ctx, 640 + Math.random() * 140, 0.24, 'square');
+                const osc2 = createTone(ctx, 1480 + Math.random() * 220, 0.18, 'sine');
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.2, now);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.22);
+                const bp = ctx.createBiquadFilter();
+                bp.type = 'bandpass'; bp.frequency.value = 1200; bp.Q.value = 3;
+                osc1.connect(bp).connect(env).connect(output);
+                osc2.connect(env);
+                osc1.start(now); osc1.stop(now + 0.24);
+                osc2.start(now); osc2.stop(now + 0.18);
+                break;
+            }
+            case 'leaves_break': {
+                const noise = createNoise(ctx, 0.18);
+                const bp = ctx.createBiquadFilter();
+                bp.type = 'bandpass';
+                bp.frequency.value = 1900 + Math.random() * 700;
+                bp.Q.value = 1.2;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.18, now);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.16);
+                noise.connect(bp).connect(env).connect(output);
+                noise.start(now); noise.stop(now + 0.18);
+                break;
+            }
+            case 'snow_break': {
+                const noise = createNoise(ctx, 0.15);
+                const lp = ctx.createBiquadFilter();
+                lp.type = 'lowpass';
+                lp.frequency.value = 1250 + Math.random() * 350;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.22, now);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.14);
+                noise.connect(lp).connect(env).connect(output);
+                noise.start(now); noise.stop(now + 0.15);
+                break;
+            }
+            case 'wool_break': {
+                const noise = createNoise(ctx, 0.1);
+                const lp = ctx.createBiquadFilter();
+                lp.type = 'lowpass';
+                lp.frequency.value = 520;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.25, now);
+                env.gain.exponentialRampToValueAtTime(0.005, now + 0.09);
+                noise.connect(lp).connect(env).connect(output);
+                noise.start(now); noise.stop(now + 0.1);
+                break;
+            }
+            case 'netherrack_break': {
+                const noise = createNoise(ctx, 0.15);
+                const bp = ctx.createBiquadFilter();
+                bp.type = 'bandpass';
+                bp.frequency.value = 420 + Math.random() * 160;
+                bp.Q.value = 2.0;
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.35, now);
+                env.gain.exponentialRampToValueAtTime(0.008, now + 0.13);
+                const grit = createTone(ctx, 88 + Math.random() * 30, 0.12, 'sawtooth');
+                const gEnv = ctx.createGain();
+                gEnv.gain.setValueAtTime(0.14, now);
+                gEnv.gain.exponentialRampToValueAtTime(0.004, now + 0.11);
+                noise.connect(bp).connect(env).connect(output);
+                grit.connect(gEnv).connect(output);
+                noise.start(now); noise.stop(now + 0.15);
+                grit.start(now); grit.stop(now + 0.12);
+                break;
+            }
+            case 'obsidian_break': {
+                const osc = createTone(ctx, 92, 0.28, 'triangle');
+                osc.frequency.exponentialRampToValueAtTime(42, now + 0.26);
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.45, now);
+                env.gain.exponentialRampToValueAtTime(0.006, now + 0.26);
+                const shimmer = createTone(ctx, 880 + Math.random() * 180, 0.22, 'sine');
+                const sEnv = ctx.createGain();
+                sEnv.gain.setValueAtTime(0.09, now);
+                sEnv.gain.exponentialRampToValueAtTime(0.002, now + 0.2);
+                osc.connect(env).connect(output);
+                shimmer.connect(sEnv).connect(output);
+                osc.start(now); osc.stop(now + 0.28);
+                shimmer.start(now); shimmer.stop(now + 0.22);
+                break;
+            }
+            case 'amethyst_break': {
+                const freqs = [1046.5, 1318.5, 1568, 2093];
+                const f = freqs[Math.floor(Math.random() * freqs.length)];
+                const chime = createTone(ctx, f, 0.55, 'sine');
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.18, now);
+                env.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+                chime.connect(env).connect(output);
+                chime.start(now); chime.stop(now + 0.55);
+                break;
+            }
         }
     } catch {
         // Audio not available
@@ -666,13 +1089,8 @@ export function updateWeatherAudio(type: 'clear' | 'rain' | 'thunder', intensity
         }
 
         if (!rainSource) {
-            const sr = ctx.sampleRate;
-            const buf = ctx.createBuffer(1, sr * 2, sr);
-            const data = buf.getChannelData(0);
-            for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-
             rainSource = ctx.createBufferSource();
-            rainSource.buffer = buf;
+            rainSource.buffer = ensureNoiseBuffer(ctx);
             rainSource.loop = true;
 
             rainGain = ctx.createGain();
@@ -702,13 +1120,8 @@ export function updateWindAudio(altitude: number, weatherIntensity: number): voi
         if (!ambienceGain) return;
 
         if (!windSource) {
-            const sr = ctx.sampleRate;
-            const buf = ctx.createBuffer(1, sr * 3, sr);
-            const data = buf.getChannelData(0);
-            for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-
             windSource = ctx.createBufferSource();
-            windSource.buffer = buf;
+            windSource.buffer = ensureNoiseBuffer(ctx);
             windSource.loop = true;
 
             windGain = ctx.createGain();
@@ -1191,5 +1604,187 @@ export function playMusicDisc(track: MusicDiscTrack): void {
                 scheduleDiscNote(ctx, gain, bass, time, 0.3, 'square', 0.035);
             }
         }
+    }
+}
+
+// ─── Procedural Ambient Piano Music (C418-inspired, 6 tracks) ──────
+interface AmbientTrack {
+    id: string;
+    name: string;
+    chords: number[][];
+    wave: OscillatorType;
+    stepDelay: number;
+    duration: number;
+    volume: number;
+    octaveSpread: number;
+}
+
+const C418_AMBIENT_TRACKS: AmbientTrack[] = [
+    {
+        id: 'sweden',
+        name: 'Sweden (C418 Style)',
+        chords: [
+            [261.63, 329.63, 392.00, 493.88], // Cmaj7
+            [220.00, 261.63, 329.63, 392.00], // Am7
+            [174.61, 220.00, 261.63, 349.23], // Fmaj7
+            [196.00, 246.94, 293.66, 392.00], // G
+        ],
+        wave: 'sine',
+        stepDelay: 0.45,
+        duration: 3.8,
+        volume: 0.052,
+        octaveSpread: 1,
+    },
+    {
+        id: 'subwoofer_lullaby',
+        name: 'Subwoofer Lullaby',
+        chords: [
+            [130.81, 196.00, 246.94, 329.63], // Cmaj7 low
+            [146.83, 220.00, 261.63, 329.63], // Dm9
+            [110.00, 164.81, 196.00, 261.63], // Am7 low
+            [174.61, 220.00, 261.63, 329.63], // Fmaj7
+        ],
+        wave: 'triangle',
+        stepDelay: 0.65,
+        duration: 4.5,
+        volume: 0.042,
+        octaveSpread: 1,
+    },
+    {
+        id: 'wet_hands',
+        name: 'Wet Hands',
+        chords: [
+            [293.66, 369.99, 440.00, 587.33], // D
+            [246.94, 293.66, 369.99, 440.00], // Bm7
+            [196.00, 246.94, 293.66, 369.99], // Gmaj7
+            [220.00, 277.18, 329.63, 440.00], // A
+        ],
+        wave: 'sine',
+        stepDelay: 0.32,
+        duration: 3.0,
+        volume: 0.048,
+        octaveSpread: 2,
+    },
+    {
+        id: 'mice_on_venus',
+        name: 'Mice on Venus',
+        chords: [
+            [196.00, 293.66, 329.63, 392.00], // G6
+            [164.81, 246.94, 293.66, 392.00], // Em7
+            [130.81, 196.00, 246.94, 293.66], // Cmaj9
+            [146.83, 220.00, 293.66, 329.63], // Dsus2
+        ],
+        wave: 'sine',
+        stepDelay: 0.55,
+        duration: 4.2,
+        volume: 0.046,
+        octaveSpread: 1,
+    },
+    {
+        id: 'haggstrom',
+        name: 'Haggstrom',
+        chords: [
+            [246.94, 293.66, 369.99, 493.88], // Bm
+            [185.00, 220.00, 277.18, 369.99], // F#m
+            [196.00, 246.94, 293.66, 392.00], // G
+            [220.00, 277.18, 329.63, 440.00], // A
+        ],
+        wave: 'triangle',
+        stepDelay: 0.48,
+        duration: 4.0,
+        volume: 0.038,
+        octaveSpread: 1,
+    },
+    {
+        id: 'clark',
+        name: 'Clark',
+        chords: [
+            [174.61, 261.63, 329.63, 349.23], // Fmaj7
+            [146.83, 220.00, 261.63, 349.23], // Dm7
+            [130.81, 196.00, 261.63, 329.63], // C
+            [196.00, 246.94, 293.66, 349.23], // G7
+        ],
+        wave: 'sine',
+        stepDelay: 0.72,
+        duration: 5.0,
+        volume: 0.04,
+        octaveSpread: 1,
+    },
+];
+
+let ambientMusicTimer: ReturnType<typeof setInterval> | null = null;
+let ambientChordIdx = 0;
+let ambientTrackIdx = 0;
+
+export function getCurrentAmbientTrack(): { id: string; name: string } {
+    const track = C418_AMBIENT_TRACKS[ambientTrackIdx % C418_AMBIENT_TRACKS.length];
+    return { id: track.id, name: track.name };
+}
+
+export function skipAmbientTrack(): { id: string; name: string } {
+    ambientTrackIdx = (ambientTrackIdx + 1) % C418_AMBIENT_TRACKS.length;
+    ambientChordIdx = 0;
+    return getCurrentAmbientTrack();
+}
+
+export function startAmbientMusic(): void {
+    if (ambientMusicTimer !== null) return;
+    ambientMusicTimer = setInterval(() => {
+        try {
+            const s = useGameStore.getState();
+            if (s.screen !== 'playing' || s.settings.musicVolume <= 0.01) return;
+            const ctx = getCtx();
+            if (!musicGain) return;
+            const now = ctx.currentTime;
+            const track = C418_AMBIENT_TRACKS[ambientTrackIdx % C418_AMBIENT_TRACKS.length];
+            const chord = track.chords[ambientChordIdx % track.chords.length];
+            ambientChordIdx++;
+
+            // Rotate smoothly to the next C418-style track every 2 full chord cycles
+            if (ambientChordIdx >= track.chords.length * 2) {
+                ambientChordIdx = 0;
+                ambientTrackIdx = (ambientTrackIdx + 1) % C418_AMBIENT_TRACKS.length;
+            }
+
+            const lp = ctx.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.value = 1450;
+            lp.connect(musicGain);
+
+            chord.forEach((freq, i) => {
+                if (Math.random() < 0.22 && i > 0) return;
+                const t = now + i * track.stepDelay + Math.random() * 0.22;
+                const octaveBoost = track.octaveSpread > 1 && i === chord.length - 1 && Math.random() < 0.45 ? 2 : 1;
+                const osc = createTone(ctx, freq * octaveBoost, track.duration, track.wave);
+                const env = ctx.createGain();
+                env.gain.setValueAtTime(0.0001, t);
+                env.gain.linearRampToValueAtTime(track.volume, t + 0.09);
+                env.gain.exponentialRampToValueAtTime(0.0006, t + track.duration - 0.15);
+                osc.connect(env).connect(lp);
+                osc.start(t);
+                osc.stop(t + track.duration);
+            });
+
+            // Occasional high C418-style piano echo note
+            if (Math.random() < 0.35) {
+                const echoFreq = chord[Math.floor(Math.random() * chord.length)] * 2;
+                const echoTime = now + 2.2 + Math.random() * 1.4;
+                const echoOsc = createTone(ctx, echoFreq, 2.4, 'sine');
+                const echoEnv = ctx.createGain();
+                echoEnv.gain.setValueAtTime(0.0001, echoTime);
+                echoEnv.gain.linearRampToValueAtTime(track.volume * 0.45, echoTime + 0.06);
+                echoEnv.gain.exponentialRampToValueAtTime(0.0005, echoTime + 2.2);
+                echoOsc.connect(echoEnv).connect(lp);
+                echoOsc.start(echoTime);
+                echoOsc.stop(echoTime + 2.4);
+            }
+        } catch { /* audio unavailable */ }
+    }, 6400);
+}
+
+export function stopAmbientMusic(): void {
+    if (ambientMusicTimer !== null) {
+        clearInterval(ambientMusicTimer);
+        ambientMusicTimer = null;
     }
 }

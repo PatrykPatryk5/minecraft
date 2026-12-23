@@ -49,48 +49,9 @@ interface ChunkMeshData {
     solidGeo: THREE.BufferGeometry | null;
     waterGeo: THREE.BufferGeometry | null;
     physicsKey: string;
+    colliderSourceKey: string;
     atlas: THREE.Texture;
     chests: { x: number; y: number; z: number }[];
-}
-
-function collisionShapeMatches(geometry: THREE.BufferGeometry | null, data: MeshResultBuffer): boolean {
-    if (!geometry) return data.positions.length === 0 && data.indices.length === 0;
-    const positions = geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
-    const indices = geometry.index;
-    if (!positions || !indices || positions.array.length !== data.positions.length || indices.array.length !== data.indices.length) return false;
-    for (let i = 0; i < data.positions.length; i++) {
-        if (positions.array[i] !== data.positions[i]) return false;
-    }
-    for (let i = 0; i < data.indices.length; i++) {
-        if (indices.array[i] !== data.indices[i]) return false;
-    }
-    return true;
-}
-
-function attributeMatches(geometry: THREE.BufferGeometry, name: string, values?: ArrayLike<number>): boolean {
-    const attribute = geometry.getAttribute(name) as THREE.BufferAttribute | undefined;
-    if (!values || values.length === 0) return !attribute;
-    if (!attribute || attribute.array.length !== values.length) return false;
-    for (let i = 0; i < values.length; i++) {
-        if (attribute.array[i] !== values[i]) return false;
-    }
-    return true;
-}
-
-function geometryMatches(geometry: THREE.BufferGeometry | null, data: MeshResultBuffer): boolean {
-    if (!geometry) return data.positions.length === 0;
-    if (data.positions.length === 0) return false;
-    const index = geometry.index;
-    if (!index || index.array.length !== data.indices.length) return false;
-    for (let i = 0; i < data.indices.length; i++) {
-        if (index.array[i] !== data.indices[i]) return false;
-    }
-    return attributeMatches(geometry, 'position', data.positions) &&
-        attributeMatches(geometry, 'normal', data.normals) &&
-        attributeMatches(geometry, 'uv', data.uvs) &&
-        attributeMatches(geometry, 'color', data.colors) &&
-        attributeMatches(geometry, 'isFlora', data.isFlora) &&
-        attributeMatches(geometry, 'isLiquid', data.isLiquid);
 }
 
 // ─── Component ───────────────────────────────────────────
@@ -98,28 +59,38 @@ function geometryMatches(geometry: THREE.BufferGeometry | null, data: MeshResult
 interface ChunkProps {
     cx: number;
     cz: number;
-    lod?: 0 | 1 | 2 | 3; // 0=full, 1=no AO, 2=coarse, 3=far terrain
+    lod?: 0 | 1 | 2 | 3 | 4; // 0=full, 1=no AO, 2=coarse, 3=far detail, 4=very far
+    priority?: number;
+    inView?: boolean;
     hasPhysics?: boolean;
     castsShadow?: boolean;
+    onMeshed?: (cx: number, cz: number) => void;
     key?: string;
 }
 
-const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = false, castsShadow = false }) => {
+const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, priority = 0, inView = true, hasPhysics = false, castsShadow = false, onMeshed }) => {
     const key = chunkKey(cx, cz);
+    const needsNeighborAO = lod <= 1;
     const [version, v_nPx, v_nNx, v_nPz, v_nNz, useShadows] = useGameStore(useShallow((s) => [
         s.chunkVersions[key] ?? 0,
-        s.chunkVersions[chunkKey(cx + 1, cz)] ?? -1,
-        s.chunkVersions[chunkKey(cx - 1, cz)] ?? -1,
-        s.chunkVersions[cx + ',' + (cz + 1)] ?? -1,
-        s.chunkVersions[cx + ',' + (cz - 1)] ?? -1,
-        s.settings.graphics === 'fancy' || s.settings.graphics === 'fabulous',
+        needsNeighborAO ? (s.chunkVersions[chunkKey(cx + 1, cz)] ?? -1) : -1,
+        needsNeighborAO ? (s.chunkVersions[chunkKey(cx - 1, cz)] ?? -1) : -1,
+        needsNeighborAO ? (s.chunkVersions[cx + ',' + (cz + 1)] ?? -1) : -1,
+        needsNeighborAO ? (s.chunkVersions[cx + ',' + (cz - 1)] ?? -1) : -1,
+        s.settings.graphics === 'fancy' || s.settings.graphics === 'fabulous' || s.settings.graphics === 'extreme',
     ] as const));
 
     const [meshData, setMeshData] = React.useState<ChunkMeshData | null>(null);
     const meshDataRef = useRef<ChunkMeshData | null>(null);
     const committedMeshDataRef = useRef<ChunkMeshData | null>(null);
+    const priorityRef = useRef(priority);
+    priorityRef.current = priority;
 
     const activeLod = lod;
+
+    useEffect(() => {
+        if (meshData) onMeshed?.(cx, cz);
+    }, [cx, cz, meshData, onMeshed]);
 
     useEffect(() => {
         const previous = committedMeshDataRef.current;
@@ -137,6 +108,13 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
     useEffect(() => {
         let active = true;
         let retryTimer: ReturnType<typeof setTimeout> | null = null;
+        let retries = 0;
+
+        // Only mesh chunks inside the wide view sector or immediate physics buffer.
+        // Turning the camera flips `inView` to true and triggers meshing immediately.
+        if (!inView && !hasPhysics) {
+            return;
+        }
 
         const buildMesh = async () => {
             try {
@@ -156,7 +134,7 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
                         retryTimer = setTimeout(() => {
                             retryTimer = null;
                             if (active) buildMesh();
-                        }, 50);
+                        }, 16);
                     }
                     return;
                 }
@@ -170,8 +148,19 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
                 const atlas = getAtlasTexture();
 
                 // Request meshing from worker
-                const result = await pool.submitMesh(cx, cz, chunkData, [nPx, nNx, nPz, nNz], activeLod);
-                if (!active || !result) return;
+                const result = await pool.submitMesh(cx, cz, chunkData, [nPx, nNx, nPz, nNz], activeLod, priorityRef.current);
+                if (!active) return;
+                if (!result) {
+                    // Retry if a mesh was cancelled/timed out while this chunk still has no geometry.
+                    if (!meshDataRef.current && retries < 3 && retryTimer == null) {
+                        retries++;
+                        retryTimer = setTimeout(() => {
+                            retryTimer = null;
+                            if (active) buildMesh();
+                        }, 60);
+                    }
+                    return;
+                }
 
                 const createGeo = (data: MeshResultBuffer) => {
                     if (!data.positions || data.positions.length === 0) return null;
@@ -188,7 +177,7 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
                     }
                     g.setIndex(new THREE.BufferAttribute(data.indices, 1));
                     const halfWidth = CHUNK_SIZE / 2;
-                    const halfHeight = result.maxY / 2;
+                    const halfHeight = (result.maxY + 1) / 2;
                     g.boundingSphere = new THREE.Sphere(
                         new THREE.Vector3(halfWidth, halfHeight, halfWidth),
                         Math.sqrt(halfWidth * halfWidth * 2 + halfHeight * halfHeight),
@@ -197,17 +186,18 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
                 };
 
                 const previous = meshDataRef.current;
-                const sameCollisionShape = previous && collisionShapeMatches(previous.solidGeo, result.solid);
-                const solidGeo = previous && geometryMatches(previous.solidGeo, result.solid)
-                    ? previous.solidGeo
-                    : createGeo(result.solid);
-                const waterGeo = previous && geometryMatches(previous.waterGeo, result.water)
-                    ? previous.waterGeo
-                    : createGeo(result.water);
-                const physicsKey = sameCollisionShape
+                const colliderSourceKey = `${version}:${v_nPx}:${v_nNx}:${v_nPz}:${v_nNz}`;
+                // Vertex-by-vertex equality scans here blocked the main thread
+                // during chunk edits and neighbor remeshes. Mesh generation is
+                // already done in a worker, so consume its buffers directly.
+                const solidGeo = createGeo(result.solid);
+                const waterGeo = createGeo(result.water);
+                // Include neighbor revisions too: they can expose or hide a
+                // boundary face that contributes to this chunk's trimesh.
+                const physicsKey = previous && previous.colliderSourceKey === colliderSourceKey
                     ? previous.physicsKey
                     : solidGeo ? `chunk-physics-${++nextPhysicsKey}` : '';
-                const next = { solidGeo, waterGeo, physicsKey, atlas, chests: result.chests || [] };
+                const next = { solidGeo, waterGeo, physicsKey, colliderSourceKey, atlas, chests: result.chests || [] };
                 meshDataRef.current = next;
                 setMeshData(next);
             } catch (err) {
@@ -225,7 +215,7 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
             }
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [key, version, v_nPx, v_nNx, v_nPz, v_nNz, lod, cx, cz]);
+    }, [key, version, v_nPx, v_nNx, v_nPz, v_nNz, lod, cx, cz, inView, hasPhysics]);
 
     const solidMaterial = useMemo(() => createTerrainMaterial(getAtlasTexture()), []);
     const waterMaterial = useMemo(() => createTerrainMaterial(getAtlasTexture(), true), []);
@@ -233,10 +223,12 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
     if (!meshData) return null;
 
     const renderSolidMesh = () => (
-        <mesh geometry={meshData.solidGeo!} frustumCulled={true} castShadow={useShadows && castsShadow && lod === 0} receiveShadow={useShadows && lod <= 1}>
+        <mesh geometry={meshData.solidGeo!} frustumCulled={true} castShadow={useShadows && castsShadow && inView && lod === 0} receiveShadow={useShadows && lod <= 1}>
             <primitive object={solidMaterial} attach="material" />
         </mesh>
     );
+
+    const renderEntities = inView && (hasPhysics || castsShadow);
 
     return (
         <group position={[cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE]}>
@@ -253,8 +245,8 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, hasPhysics = 
                 </mesh>
             )}
 
-            {/* Dynamic Entities (Chests) */}
-            {meshData.chests && meshData.chests.map(chest => (
+            {/* Dynamic Entities (Chests) — only mounted when nearby and in view */}
+            {renderEntities && meshData.chests && meshData.chests.map(chest => (
                 <AnimatedChest
                     key={`chest-${chest.x}-${chest.y}-${chest.z}`}
                     x={chest.x}

@@ -21,7 +21,9 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import useGameStore from '../store/gameStore';
 import type { GameMode } from '../store/gameStore';
 import { BLOCK_DATA, BlockType } from '../core/blockTypes';
+import { getBiome } from '../core/terrainGen';
 import { getSpawnHeight } from '../core/terrainGen';
+import { spawnMob, type MobType } from '../mobs/MobSystem';
 import { playSound } from '../audio/sounds';
 import { safeRequestPointerLock } from '../core/pointerLock';
 
@@ -69,9 +71,15 @@ const ChatBox: React.FC = () => {
                 addMessage('/heal — ulecz i nakarm', 'info');
                 addMessage('/clear — wyczyść ekwipunek', 'info');
                 addMessage('/seed — pokaż seed świata', 'info');
+                addMessage('/biome — pokaż aktualny biom', 'info');
+                addMessage('/summon <mob> — przywołaj moba (np. villager, iron_golem)', 'info');
+                addMessage('/day | /night — szybka zmiana pory dnia', 'info');
+                addMessage('/clearmobs — usuń wszystkie moby (pomaga w FPS)', 'info');
                 addMessage('/pos — pokaż pozycję', 'info');
                 addMessage('/fly — przełącz latanie', 'info');
-                addMessage('/renderDistance <2-16> — zasięg renderowania', 'info');
+                addMessage('/renderDistance <2-64> — zasięg renderowania', 'info');
+                addMessage('/graphics <potato|fast|fancy|fabulous|extreme> — profil grafiki', 'info');
+                addMessage('/rt [on|off] — przełącz Ray Tracing (Extreme)', 'info');
                 break;
 
             case '/gamemode':
@@ -226,6 +234,48 @@ const ChatBox: React.FC = () => {
                 addMessage(`Seed świata: ${s.worldSeed}`, 'info');
                 break;
 
+            case '/biome': {
+                const p = s.playerPos;
+                const b = getBiome(Math.floor(p[0]), Math.floor(p[2]));
+                addMessage(`Aktualny biom: ${b}`, 'info');
+                break;
+            }
+
+            case '/day':
+                s.setDayTime(0.3);
+                addMessage('☀️ Ustawiono dzień.', 'success');
+                break;
+
+            case '/night':
+                s.setDayTime(0.85);
+                addMessage('🌙 Ustawiono noc.', 'success');
+                break;
+
+            case '/clearmobs': {
+                const removed = s.mobs.length;
+                s.setMobs([]);
+                addMessage(`🧹 Usunięto ${removed} mobów.`, 'success');
+                break;
+            }
+
+            case '/summon': {
+                const rawType = parts[1]?.toLowerCase();
+                const validMobs: MobType[] = [
+                    'zombie', 'skeleton', 'creeper', 'spider', 'enderman', 'blaze',
+                    'pig', 'cow', 'sheep', 'chicken', 'wolf', 'villager', 'iron_golem',
+                    'witch', 'pillager', 'polar_bear',
+                ];
+                if (!rawType || !validMobs.includes(rawType as MobType)) {
+                    addMessage(`Użyj: /summon <${validMobs.join('|')}>`, 'error');
+                    break;
+                }
+                const p = s.playerPos;
+                const mob = spawnMob(rawType as MobType, p[0] + 2, p[1], p[2] + 2);
+                s.setMobs([...s.mobs, mob]);
+                addMessage(`Przywołano: ${rawType} (#${mob.id})`, 'success');
+                break;
+            }
+
             case '/pos':
             case '/position': {
                 const p = s.playerPos;
@@ -240,12 +290,31 @@ const ChatBox: React.FC = () => {
             case '/renderdistance':
             case '/rd': {
                 const rd = parseInt(parts[1]);
-                if (rd >= 2 && rd <= 16) {
+                if (rd >= 2 && rd <= 64) {
                     s.setRenderDistance(rd);
                     addMessage(`Zasięg renderowania: ${rd} chunków`, 'success');
                 } else {
-                    addMessage('Użyj: /rd <2-16>', 'error');
+                    addMessage('Użyj: /rd <2-64>', 'error');
                 }
+                break;
+            }
+
+            case '/graphics':
+            case '/gfx': {
+                const profileName = parts[1]?.toLowerCase();
+                if (profileName === 'potato' || profileName === 'fast' || profileName === 'fancy' || profileName === 'fabulous' || profileName === 'extreme') {
+                    s.updateSettings({ graphics: profileName });
+                    addMessage(`Profil grafiki ustawiony na: ${profileName.toUpperCase()}`, 'success');
+                } else {
+                    addMessage(`Aktualny profil: ${s.settings.graphics.toUpperCase()}. Użyj: /graphics <potato|fast|fancy|fabulous|extreme>`, 'info');
+                }
+                break;
+            }
+
+            case '/rt': {
+                const enable = parts[1]?.toLowerCase() === 'on' || (parts[1] === undefined && s.settings.graphics !== 'extreme');
+                s.updateSettings({ graphics: enable ? 'extreme' : 'fabulous' });
+                addMessage(enable ? '💎 Włączono profil Extreme (Ray Tracing WebGPU).' : '✨ Wyłączono Ray Tracing (profil Fabulous).', 'success');
                 break;
             }
 
@@ -309,6 +378,10 @@ const ChatBox: React.FC = () => {
                     if (state.isMultiplayer) {
                         import('../multiplayer/ConnectionManager').then(({ getConnection }) => {
                             getConnection().sendChat(cmd);
+                        });
+                        import('../multiplayer/DirectP2P').then(({ getDirectP2P }) => {
+                            const direct = getDirectP2P();
+                            if (direct.isActive()) direct.sendChat(cmd);
                         });
                     }
                     addMessage(`<${state.playerName}> ${cmd}`, 'player');

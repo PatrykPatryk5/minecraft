@@ -31,6 +31,11 @@ const DebugScreen: React.FC = () => {
     const memRef = useRef<HTMLSpanElement>(null);
     const entitiesRef = useRef<HTMLSpanElement>(null);
     const speedRef = useRef<HTMLSpanElement>(null);
+    const wasmRef = useRef<HTMLSpanElement>(null);
+    const rtRef = useRef<HTMLSpanElement>(null);
+    const graphicsRef = useRef<HTMLSpanElement>(null);
+    const shaderRef = useRef<HTMLSpanElement>(null);
+    const schedRef = useRef<HTMLSpanElement>(null);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -73,6 +78,21 @@ const DebugScreen: React.FC = () => {
             if (rendererRef.current) {
                 const activeRenderer = (globalThis as any).__minecraftRendererBackend;
                 rendererRef.current.textContent = activeRenderer || getCachedRendererCaps()?.label || 'Detecting...';
+            }
+            if (wasmRef.current) {
+                wasmRef.current.textContent = (globalThis as any).__minecraftWasmStatus || 'JS fallback';
+            }
+            if (rtRef.current) {
+                rtRef.current.textContent = (globalThis as any).__minecraftRayTracingStatus || 'Off';
+            }
+            if (graphicsRef.current) {
+                graphicsRef.current.textContent = state.settings.graphics.toUpperCase();
+            }
+            if (shaderRef.current) {
+                shaderRef.current.textContent = (globalThis as any).__minecraftShaderStatus || 'On-demand';
+            }
+            if (schedRef.current) {
+                schedRef.current.textContent = (globalThis as any).__minecraftSchedulerStatus || 'Idle';
             }
             if (xyzRef.current) xyzRef.current.textContent = `${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}`;
             if (blockRef.current) blockRef.current.textContent = `${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)}`;
@@ -142,6 +162,10 @@ const DebugScreen: React.FC = () => {
                 <p><strong>Minecraft R3F</strong> v4.0 (React 19 + Three.js)</p>
                 <p><strong ref={fpsRef}>0</strong> FPS | <span ref={rendererRef}>{rendererLabel}</span></p>
                 <p>GPU: {gpuName}</p>
+                <p>Graphics: <strong ref={graphicsRef}>FANCY</strong> | RT: <strong ref={rtRef}>Off</strong></p>
+                <p>Kernel: <strong ref={wasmRef}>JS fallback</strong></p>
+                <p>Shaders: <span ref={shaderRef}>On-demand</span></p>
+                <p>Async: <span ref={schedRef}>Idle</span></p>
                 <p>Max Texture: {maxTex}px</p>
                 {(performance as any).memory && <p>Memory: <span ref={memRef}>0 / 0</span></p>}
                 <p>&nbsp;</p>

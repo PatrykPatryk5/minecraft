@@ -97,6 +97,40 @@ const MOB_MODELS: Record<string, MobModel> = {
         arms: { size: [0.12, 0.48, 0.12], color: '#f4c348', yOff: 0.82 },
         faceColor: '#ffe58a',
     },
+    villager: {
+        head: { size: [0.48, 0.62, 0.48], color: '#bd8b72', yOff: 1.56 },
+        body: { size: [0.54, 0.88, 0.36], color: '#6b4932', yOff: 0.88 },
+        legs: { size: [0.24, 0.62, 0.26], count: 2, spacing: 0.24, color: '#4d3221', yOff: 0.0 },
+        arms: { size: [0.2, 0.48, 0.22], color: '#7a5439', yOff: 1.02 },
+        faceColor: '#2d7a42', // Emerald-green villager eyes
+    },
+    iron_golem: {
+        head: { size: [0.54, 0.62, 0.5], color: '#d8d4cc', yOff: 2.35 },
+        body: { size: [1.05, 1.0, 0.58], color: '#e2ded6', yOff: 1.48 },
+        legs: { size: [0.32, 0.96, 0.32], count: 2, spacing: 0.48, color: '#c4bfb5', yOff: 0.0 },
+        arms: { size: [0.26, 1.5, 0.28], color: '#d2cdc4', yOff: 1.25 },
+        faceColor: '#a6342a',
+    },
+    witch: {
+        head: { size: [0.48, 0.64, 0.48], color: '#bd8b72', yOff: 1.56 },
+        body: { size: [0.54, 0.9, 0.36], color: '#3b2452', yOff: 0.86 },
+        legs: { size: [0.24, 0.6, 0.24], count: 2, spacing: 0.24, color: '#241533', yOff: 0.0 },
+        arms: { size: [0.2, 0.48, 0.22], color: '#4d2b66', yOff: 1.02 },
+        faceColor: '#66d94f', // Witch glowing green eyes
+    },
+    pillager: {
+        head: { size: [0.5, 0.58, 0.48], color: '#8f9994', yOff: 1.56 },
+        body: { size: [0.52, 0.84, 0.32], color: '#4d4642', yOff: 0.86 },
+        legs: { size: [0.24, 0.66, 0.24], count: 2, spacing: 0.24, color: '#3a3a3d', yOff: 0.0 },
+        arms: { size: [0.22, 0.68, 0.22], color: '#5c5f63', yOff: 0.98 },
+        faceColor: '#2b2b2b',
+    },
+    polar_bear: {
+        head: { size: [0.52, 0.44, 0.56], color: '#f2f2f2', yOff: 0.98 },
+        body: { size: [0.82, 0.64, 1.22], color: '#eaeaea', yOff: 0.72 },
+        legs: { size: [0.24, 0.48, 0.24], count: 4, spacing: 0.52, color: '#e2e2e2', yOff: 0.0 },
+        faceColor: '#222222',
+    },
 };
 
 // Shared geometry cache
@@ -153,6 +187,29 @@ function getFaceTexture(type: string, accent: string): THREE.CanvasTexture {
         pixel(2, 4, dark, 4, 4); pixel(10, 4, dark, 4, 4);
         pixel(7, 8, '#aaa99e', 2, 2); pixel(3, 12, '#77766e', 10, 2);
         for (let x = 4; x < 13; x += 2) pixel(x, 12, '#f1efe4', 1, 2);
+    } else if (type === 'villager') {
+        pixel(2, 4, '#5a3a22', 12, 2); // unibrow
+        pixel(3, 6, '#ffffff', 3, 2); pixel(4, 6, accent, 2, 2); // emerald eye
+        pixel(10, 6, '#ffffff', 3, 2); pixel(10, 6, accent, 2, 2); // emerald eye
+        pixel(6, 7, '#a06e54', 4, 6); pixel(6, 12, '#8b5c44', 4, 1); // iconic nose
+    } else if (type === 'witch') {
+        pixel(2, 4, '#362119', 12, 2); // unibrow
+        pixel(3, 6, '#ffffff', 3, 2); pixel(4, 6, accent, 2, 2); // green eye
+        pixel(10, 6, '#ffffff', 3, 2); pixel(10, 6, accent, 2, 2); // green eye
+        pixel(6, 7, '#9c6e58', 4, 6); pixel(8, 10, '#784e5e', 2, 2); // nose + wart
+    } else if (type === 'iron_golem') {
+        pixel(1, 5, '#68645e', 14, 2); // heavy brow
+        pixel(3, 7, '#222222', 3, 2); pixel(4, 7, accent, 2, 2); // red eye
+        pixel(10, 7, '#222222', 3, 2); pixel(10, 7, accent, 2, 2); // red eye
+        pixel(6, 9, '#b5b0a6', 4, 5); // iron nose
+    } else if (type === 'pillager') {
+        pixel(2, 4, '#2f2f32', 5, 2); pixel(9, 4, '#2f2f32', 5, 2); // angry brows
+        pixel(3, 6, '#ffffff', 3, 2); pixel(4, 6, '#1f4e45', 2, 2);
+        pixel(10, 6, '#ffffff', 3, 2); pixel(10, 6, '#1f4e45', 2, 2);
+        pixel(6, 7, '#707a75', 4, 6); // nose
+    } else if (type === 'polar_bear') {
+        pixel(3, 4, dark, 2, 2); pixel(11, 4, dark, 2, 2);
+        pixel(5, 8, '#dcdcdc', 6, 5); pixel(6, 9, dark, 4, 2); // snout + nose
     } else {
         // Humanoid faces and farm animal eyes.
         pixel(3, 5, type === 'zombie' ? '#20291b' : dark, 3, 3);
@@ -227,6 +284,16 @@ function getSkinTexture(type: string, part: string, baseColor: string): THREE.Ca
         } else if (type === 'blaze') {
             // Fire/magma glow
             shade += Math.abs(Math.sin(x * 0.2 + y * 0.5)) * 0.4;
+        } else if (type === 'iron_golem') {
+            // Brushed forged iron + faint mossy streaks
+            if (x % 8 === 0 || y % 12 === 0) shade -= 0.14;
+            if (random() > 0.96) shade -= 0.22;
+        } else if (type === 'villager' || type === 'witch' || type === 'pillager') {
+            // Woven robe / tunic grain
+            shade += Math.sin(y * 1.4) * 0.08;
+        } else if (type === 'polar_bear') {
+            // Dense soft Arctic fur
+            shade = 0.88 + (random() - 0.5) * 0.16;
         }
 
         ctx.fillStyle = `rgb(${Math.min(255, Math.max(0, Math.round(base.r * 255 * shade)))},${Math.min(255, Math.max(0, Math.round(base.g * 255 * shade)))},${Math.min(255, Math.max(0, Math.round(base.b * 255 * shade)))})`;

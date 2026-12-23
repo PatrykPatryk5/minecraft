@@ -31,6 +31,29 @@ const HUD: React.FC = () => {
     const isUnderwater = useGameStore((s) => s.isUnderwater);
     const armorSlots = useGameStore((s) => s.armor);
     const absorption = useGameStore((s) => s.absorption);
+    const showFps = useGameStore((s) => s.settings.showFps);
+    const fpsBadgeRef = useRef<HTMLDivElement>(null);
+
+    // Zero-re-render FPS counter when settings.showFps is enabled
+    useEffect(() => {
+        if (!showFps) return;
+        let frames = 0;
+        let last = performance.now();
+        let raf = 0;
+        const loop = () => {
+            frames++;
+            const now = performance.now();
+            if (now - last >= 500) {
+                const fps = Math.round((frames * 1000) / (now - last));
+                if (fpsBadgeRef.current) fpsBadgeRef.current.textContent = `${fps} FPS`;
+                frames = 0;
+                last = now;
+            }
+            raf = requestAnimationFrame(loop);
+        };
+        raf = requestAnimationFrame(loop);
+        return () => cancelAnimationFrame(raf);
+    }, [showFps]);
 
     // Heart shake animation state
     const [heartShake, setHeartShake] = useState(false);
@@ -109,6 +132,28 @@ const HUD: React.FC = () => {
                 <div className="crosshair-h" />
                 <div className="crosshair-v" />
             </div>
+
+            {showFps && (
+                <div
+                    ref={fpsBadgeRef}
+                    style={{
+                        position: 'fixed',
+                        top: 8,
+                        left: 8,
+                        padding: '3px 8px',
+                        background: 'rgba(0,0,0,0.55)',
+                        color: '#7cff7c',
+                        fontFamily: 'monospace',
+                        fontSize: 13,
+                        fontWeight: 700,
+                        borderRadius: 4,
+                        pointerEvents: 'none',
+                        zIndex: 40,
+                    }}
+                >
+                    -- FPS
+                </div>
+            )}
 
             {/* Underwater Overlay */}
             {isUnderwater && <div className="water-overlay" />}

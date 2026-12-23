@@ -1,204 +1,187 @@
 /**
- * Animated Water & Lava Surfaces
+ * Shader-Grade Animated Water & Lava Surfaces (GPU TSL Node Materials)
  *
- * Renders water and lava with animated waves.
- * Uses MeshStandardMaterial (WebGPU-compatible) instead of raw GLSL ShaderMaterial.
- * Wave animation is driven per-frame via vertex position attribute updates.
+ * - Visuals: deep ocean blue with dual-octave animated caustics, crisp Fresnel
+ *   sky reflection, and sunlit grazing glint; molten pulsing lava veins.
+ * - Performance: 100% GPU vertex displacement via `globalTerrainUniforms.uTime`,
+ *   ZERO per-frame CPU vertex loops, ZERO string Set allocations, proper
+ *   geometry disposal, and bounded scan radius for huge render distances.
  */
 
-import React, { useRef, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
+import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { cameraPosition, cos, normalWorld, positionGeometry, positionWorld, sin, vec3 } from 'three/tsl';
 import useGameStore, { chunkKey } from '../store/gameStore';
 import { BlockType } from '../core/blockTypes';
-import { CHUNK_SIZE, SEA_LEVEL, blockIndex, MAX_HEIGHT } from '../core/terrainGen';
+import { CHUNK_SIZE, blockIndex, MAX_HEIGHT } from '../core/terrainGen';
+import { globalTerrainUniforms } from '../core/constants';
 
-/** Shared, reusable water material — transparent blue */
-const waterMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0.15, 0.3, 0.6),
-    transparent: true,
-    opacity: 0.6,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    roughness: 0.2,
-    metalness: 0.1,
-});
+const MAX_SURFACE_SCAN_RADIUS = 12;
 
-/** Shared, reusable lava material — emissive orange */
-const lavaMaterial = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0.8, 0.33, 0.04),
-    emissive: new THREE.Color(0.6, 0.15, 0.02),
-    emissiveIntensity: 0.8,
-    transparent: true,
-    opacity: 0.95,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    roughness: 0.9,
-    metalness: 0,
-});
+let cachedWaterMaterial: MeshStandardNodeMaterial | null = null;
+let cachedLavaMaterial: MeshStandardNodeMaterial | null = null;
 
-const WaterSurface: React.FC = () => {
-    const waterMeshRef = useRef<THREE.Mesh>(null);
-    const lavaMeshRef = useRef<THREE.Mesh>(null);
-    const renderDistance = useGameStore((s) => s.renderDistance);
-    const timeRef = useRef(0);
+function getWaterMaterial(): MeshStandardNodeMaterial {
+    if (cachedWaterMaterial) return cachedWaterMaterial;
 
-    useFrame((_, delta) => {
-        timeRef.current += delta;
-        const t = timeRef.current;
-
-        // Animate water vertex positions (wave effect)
-        if (waterMeshRef.current) {
-            const geo = waterMeshRef.current.geometry;
-            const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
-            const baseY = geo.userData.baseY as Float32Array | undefined;
-            if (posAttr && baseY) {
-                const arr = posAttr.array as Float32Array;
-                for (let i = 0; i < posAttr.count; i++) {
-                    const x = arr[i * 3];
-                    const z = arr[i * 3 + 2];
-                    const wave = Math.sin(x * 2.0 + t * 1.5) * 0.04 +
-                                 Math.cos(z * 2.0 + t * 1.2) * 0.03;
-                    arr[i * 3 + 1] = baseY[i] + wave;
-                }
-                posAttr.needsUpdate = true;
-            }
-        }
-
-        // Animate lava vertex positions (slower, viscous waves)
-        if (lavaMeshRef.current) {
-            const geo = lavaMeshRef.current.geometry;
-            const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
-            const baseY = geo.userData.baseY as Float32Array | undefined;
-            if (posAttr && baseY) {
-                const arr = posAttr.array as Float32Array;
-                for (let i = 0; i < posAttr.count; i++) {
-                    const x = arr[i * 3];
-                    const z = arr[i * 3 + 2];
-                    const wave = Math.sin(x * 1.2 + t * 0.5) * 0.02 +
-                                 Math.cos(z * 1.0 + t * 0.4) * 0.015;
-                    arr[i * 3 + 1] = baseY[i] + wave;
-                }
-                posAttr.needsUpdate = true;
-            }
-            // Animate lava emissive pulsing
-            const pulse = Math.sin(t * 0.8) * 0.15 + 0.65;
-            lavaMaterial.emissiveIntensity = pulse;
-        }
+    const mat = new MeshStandardNodeMaterial({
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        roughness: 0.08,
+        metalness: 0.12,
     });
 
-    // Track global chunk version to trigger updates
-    const chunkVersionSum = useGameStore(s => Object.values(s.chunkVersions).reduce((a, b) => a + b, 0));
+    const t = globalTerrainUniforms.uTime;
+    const viewDir = cameraPosition.sub(positionWorld).normalize();
+    const fresnel = normalWorld.dot(viewDir).abs().oneMinus().clamp(0, 1);
+    const fresnelSq = fresnel.mul(fresnel);
 
-    // Build water geometry — scan for water blocks at any Y level
-    const waterGeo = useMemo(() => {
-        const state = useGameStore.getState();
-        const pp = state.playerPos;
-        const pcx = Math.floor(pp[0] / CHUNK_SIZE), pcz = Math.floor(pp[2] / CHUNK_SIZE);
-        const rd = state.renderDistance;
-        const pos: number[] = [], uv: number[] = [], idx: number[] = [];
-        const waterY = new Set<string>(); // track unique positions
+    const c1 = sin(positionWorld.x.mul(1.8).add(t.mul(1.7)))
+        .mul(cos(positionWorld.z.mul(1.5).sub(t.mul(1.3))));
+    const c2 = sin(positionWorld.x.mul(3.5).sub(t.mul(2.1)))
+        .mul(cos(positionWorld.z.mul(2.9).add(t.mul(1.9))));
+    const caustics = c1.add(c2).mul(0.25).add(0.5);
+    const glint = caustics.mul(caustics).mul(fresnelSq).mul(0.26);
 
-        for (let dx = -rd; dx <= rd; dx++) for (let dz = -rd; dz <= rd; dz++) {
+    mat.colorNode = vec3(0.08, 0.34, 0.74)
+        .add(vec3(0.32, 0.62, 0.96).mul(fresnelSq.mul(0.5)))
+        .add(vec3(glint));
+    mat.emissiveNode = vec3(0.05, 0.15, 0.28).mul(caustics.mul(0.45).add(fresnelSq.mul(0.35)));
+
+    const local = positionGeometry;
+    const wave = sin(positionWorld.x.mul(1.9).add(positionWorld.z.mul(1.6)).add(t.mul(1.5)))
+        .mul(0.045)
+        .add(cos(positionWorld.x.mul(3.8).sub(positionWorld.z.mul(2.7)).add(t.mul(2.2))).mul(0.02));
+    mat.positionNode = local.add(vec3(0, wave, 0));
+
+    cachedWaterMaterial = mat;
+    return mat;
+}
+
+function getLavaMaterial(): MeshStandardNodeMaterial {
+    if (cachedLavaMaterial) return cachedLavaMaterial;
+
+    const mat = new MeshStandardNodeMaterial({
+        transparent: true,
+        opacity: 0.96,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        roughness: 0.85,
+        metalness: 0,
+    });
+
+    const t = globalTerrainUniforms.uTime;
+    const flow = sin(positionWorld.x.mul(1.2).add(t.mul(0.6)))
+        .mul(cos(positionWorld.z.mul(1.1).sub(t.mul(0.5))))
+        .mul(0.5).add(0.5);
+    const veins = flow.mul(flow);
+
+    mat.colorNode = vec3(0.9, 0.26, 0.03).add(vec3(0.95, 0.62, 0.08).mul(veins.mul(0.65)));
+    mat.emissiveNode = vec3(0.85, 0.25, 0.02).add(vec3(1.0, 0.6, 0.1).mul(veins.mul(0.55)));
+
+    const local = positionGeometry;
+    const swell = sin(positionWorld.x.mul(1.1).add(t.mul(0.45)))
+        .mul(cos(positionWorld.z.mul(1.0).add(t.mul(0.4))))
+        .mul(0.025);
+    mat.positionNode = local.add(vec3(0, swell, 0));
+
+    cachedLavaMaterial = mat;
+    return mat;
+}
+
+function buildSurfaceGeometry(targetBlock: number, yOffset: number, maxScanY: number, scanRadius: number): THREE.BufferGeometry {
+    const state = useGameStore.getState();
+    const pp = state.playerPos;
+    const pcx = Math.floor(pp[0] / CHUNK_SIZE);
+    const pcz = Math.floor(pp[2] / CHUNK_SIZE);
+    const rd = Math.min(scanRadius, MAX_SURFACE_SCAN_RADIUS);
+
+    const pos: number[] = [];
+    const uv: number[] = [];
+    const idx: number[] = [];
+    let vo = 0;
+
+    for (let dx = -rd; dx <= rd; dx++) {
+        for (let dz = -rd; dz <= rd; dz++) {
             if (dx * dx + dz * dz > rd * rd) continue;
-            const cx = pcx + dx, cz = pcz + dz;
+            const cx = pcx + dx;
+            const cz = pcz + dz;
             const chunk = state.chunks[chunkKey(cx, cz)];
             if (!chunk) continue;
 
-            for (let lx = 0; lx < CHUNK_SIZE; lx++) for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-                // Scan FULL height for water (up to MAX_HEIGHT)
-                // Optimization: Start from top down could be faster for surface finding, 
-                // but water can be underground too.
-                for (let ly = MAX_HEIGHT - 1; ly >= 1; ly--) {
-                    const bt = chunk[blockIndex(lx, ly, lz)];
-                    if (bt === BlockType.WATER) {
-                        // Check above
-                        const above = ly < MAX_HEIGHT - 1 ? chunk[blockIndex(lx, ly + 1, lz)] : 0;
-                        if (above === BlockType.AIR || above === 0 || above === undefined) {
-                            const wx = cx * CHUNK_SIZE + lx, wz = cz * CHUNK_SIZE + lz;
-                            // Visual height: 0.9 (standard Minecraft water level)
-                            const wy = ly + 0.9;
+            const wx0 = cx * CHUNK_SIZE;
+            const wz0 = cz * CHUNK_SIZE;
+            for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+                const wx = wx0 + lx;
+                for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+                    const wz = wz0 + lz;
+                    for (let ly = maxScanY; ly >= 1; ly--) {
+                        const bt = chunk[blockIndex(lx, ly, lz)] & 0x0FFF;
+                        if (bt !== targetBlock) continue;
+                        const above = ly < MAX_HEIGHT - 1 ? (chunk[blockIndex(lx, ly + 1, lz)] & 0x0FFF) : 0;
+                        if (above !== 0) continue;
 
-                            const key = `${wx},${ly},${wz}`;
-                            if (waterY.has(key)) continue;
-                            waterY.add(key);
-
-                            const vo = pos.length / 3;
-                            pos.push(wx, wy, wz, wx + 1, wy, wz,
-                                wx + 1, wy, wz + 1, wx, wy, wz + 1);
-                            uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-                            idx.push(vo, vo + 1, vo + 2, vo, vo + 2, vo + 3);
-                        }
+                        const wy = ly + yOffset;
+                        pos.push(
+                            wx, wy, wz,
+                            wx + 1, wy, wz,
+                            wx + 1, wy, wz + 1,
+                            wx, wy, wz + 1,
+                        );
+                        uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+                        idx.push(vo, vo + 1, vo + 2, vo, vo + 2, vo + 3);
+                        vo += 4;
                     }
                 }
             }
         }
-        const geo = new THREE.BufferGeometry();
-        if (pos.length > 0) {
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-            geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-            geo.setIndex(idx);
-            // Store original Y values for wave animation baseline
-            const posArr = geo.getAttribute('position').array as Float32Array;
-            const baseY = new Float32Array(posArr.length / 3);
-            for (let i = 0; i < baseY.length; i++) baseY[i] = posArr[i * 3 + 1];
-            geo.userData.baseY = baseY;
-        }
-        return geo;
-    }, [renderDistance, chunkVersionSum]);
+    }
 
-    // Build lava geometry — scan for lava blocks at any Y level
-    const lavaGeo = useMemo(() => {
-        const state = useGameStore.getState();
-        const pp = state.playerPos;
-        const pcx = Math.floor(pp[0] / CHUNK_SIZE), pcz = Math.floor(pp[2] / CHUNK_SIZE);
-        const rd = state.renderDistance;
-        const pos: number[] = [], uv: number[] = [], idx: number[] = [];
-        const lavaY = new Set<string>(); // track unique positions
+    const geo = new THREE.BufferGeometry();
+    if (pos.length > 0) {
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geo.setIndex(idx);
+        const normals = new Float32Array((pos.length / 3) * 3);
+        for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+        geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    }
+    return geo;
+}
 
-        for (let dx = -rd; dx <= rd; dx++) for (let dz = -rd; dz <= rd; dz++) {
-            if (dx * dx + dz * dz > rd * rd) continue;
-            const cx = pcx + dx, cz = pcz + dz;
-            const chunk = state.chunks[chunkKey(cx, cz)];
-            if (!chunk) continue;
-            for (let lx = 0; lx < CHUNK_SIZE; lx++) for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-                for (let ly = 1; ly < Math.min(MAX_HEIGHT, 64); ly++) {
-                    if (chunk[blockIndex(lx, ly, lz)] === BlockType.LAVA) {
-                        // Only render top face if above is air
-                        const above = ly < MAX_HEIGHT - 1 ? chunk[blockIndex(lx, ly + 1, lz)] : 0;
-                        if (above === BlockType.AIR || above === 0) {
-                            const wx = cx * CHUNK_SIZE + lx, wz = cz * CHUNK_SIZE + lz;
-                            const key = `${wx},${ly},${wz}`;
-                            if (lavaY.has(key)) continue;
-                            lavaY.add(key);
-                            const vo = pos.length / 3;
-                            pos.push(wx, ly + 0.85, wz, wx + 1, ly + 0.85, wz,
-                                wx + 1, ly + 0.85, wz + 1, wx, ly + 0.85, wz + 1);
-                            uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-                            idx.push(vo, vo + 1, vo + 2, vo, vo + 2, vo + 3);
-                        }
-                    }
-                }
-            }
-        }
-        const geo = new THREE.BufferGeometry();
-        if (pos.length > 0) {
-            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-            geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-            geo.setIndex(idx);
-            // Store original Y values for wave animation baseline
-            const posArr = geo.getAttribute('position').array as Float32Array;
-            const baseY = new Float32Array(posArr.length / 3);
-            for (let i = 0; i < baseY.length; i++) baseY[i] = posArr[i * 3 + 1];
-            geo.userData.baseY = baseY;
-        }
-        return geo;
-    }, [renderDistance]);
+const WaterSurface: React.FC = () => {
+    const renderDistance = useGameStore((s) => s.renderDistance);
+    const chunkVersionSum = useGameStore((s) => {
+        let sum = 0;
+        for (const k in s.chunkVersions) sum += s.chunkVersions[k];
+        return sum;
+    });
+
+    const waterMaterial = useMemo(() => getWaterMaterial(), []);
+    const lavaMaterial = useMemo(() => getLavaMaterial(), []);
+
+    const waterGeo = useMemo(
+        () => buildSurfaceGeometry(BlockType.WATER, 0.9, MAX_HEIGHT - 1, renderDistance),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [renderDistance, chunkVersionSum],
+    );
+
+    const lavaGeo = useMemo(
+        () => buildSurfaceGeometry(BlockType.LAVA, 0.85, Math.min(MAX_HEIGHT - 1, 64), renderDistance),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [renderDistance, chunkVersionSum],
+    );
+
+    useEffect(() => () => { waterGeo.dispose(); }, [waterGeo]);
+    useEffect(() => () => { lavaGeo.dispose(); }, [lavaGeo]);
 
     return (
         <>
-            <mesh ref={waterMeshRef} geometry={waterGeo} material={waterMaterial} />
-            <mesh ref={lavaMeshRef} geometry={lavaGeo} material={lavaMaterial} />
+            <mesh geometry={waterGeo} material={waterMaterial} frustumCulled={false} renderOrder={2} />
+            <mesh geometry={lavaGeo} material={lavaMaterial} frustumCulled={false} renderOrder={2} />
         </>
     );
 };

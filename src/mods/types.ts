@@ -1,20 +1,32 @@
 import type { Biome } from '../core/terrainGen';
 
 export const MOD_MANIFEST_VERSION = 1;
-export const MOD_WASM_API_VERSION = 4;
-export type ModWasmApiVersion = 1 | 2 | 3 | 4;
+export const MOD_WASM_API_VERSION = 6;
+export type ModWasmApiVersion = 1 | 2 | 3 | 4 | 5 | 6;
 export const MAX_MOD_WASM_BYTES = 256 * 1024;
-export const MAX_MOD_BIOMES = 8;
+export const MAX_MOD_BIOMES = 16;
+export const MAX_MOD_BLOCKS = 32;
+export const MOD_BLOCK_ID_MIN = 1000;
+export const MOD_BLOCK_ID_MAX = 1127;
 export const MAX_MOD_BLOCK_DROPS = 128;
 export const MAX_MOD_RECIPES = 64;
 export const MAX_MOD_SMELTING_RECIPES = 64;
-export const MAX_ENABLED_MODS = 16;
-export const MAX_MOD_TEXTURES = 32;
+export const MAX_ENABLED_MODS = 32;
+export const MAX_MOD_TEXTURES = 64;
 export const MAX_MOD_TEXTURE_BYTES = 1024 * 1024;
 export const MAX_MOD_TEXTURE_TOTAL_BYTES = 4 * 1024 * 1024;
 export const MAX_MOD_TEXTURE_PIXELS = 16 * 1024 * 1024;
+export const MAX_MOD_AUDIO_OVERRIDES = 32;
+export const MAX_MOD_AUDIO_BYTES = 4 * 1024 * 1024;
+export const MAX_MOD_AUDIO_TOTAL_BYTES = 12 * 1024 * 1024;
+export const MAX_MOD_TAGS = 8;
 
 export type ModTextureFace = 'all' | 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right';
+
+export interface ModAudioOverrideDefinition {
+    soundKey: string;
+    file: string;
+}
 
 export interface ModTextureDefinition {
     blockId: number;
@@ -25,6 +37,18 @@ export interface ModTextureDefinition {
 export interface ModTextureAsset extends ModTextureDefinition {
     modId: string;
     bytes: Uint8Array;
+}
+
+export interface ModBlockDefinition {
+    id: string;
+    blockId: number;
+    name: string;
+    color: string;
+    top?: string;
+    bottom?: string;
+    transparent: boolean;
+    breakTime: number;
+    tool: 'pickaxe' | 'axe' | 'shovel' | 'hoe' | 'sword' | 'hand';
 }
 
 export interface ModBiomeDefinition {
@@ -64,14 +88,20 @@ export interface ModManifest {
     version: string;
     name: string;
     description?: string;
+    author?: string;
+    homepage?: string;
+    license?: string;
+    tags?: string[];
     multiplayerCompatible: boolean;
     wasmApiVersion?: ModWasmApiVersion;
     translations?: Record<string, Record<string, string>>;
     biomes: ModBiomeDefinition[];
+    blocks: ModBlockDefinition[];
     blockDrops: ModBlockDropDefinition[];
     recipes: ModRecipeDefinition[];
     smeltingRecipes: ModSmeltingRecipeDefinition[];
     textures: ModTextureDefinition[];
+    audioOverrides?: ModAudioOverrideDefinition[];
 }
 
 export interface InstalledMod {
@@ -80,6 +110,7 @@ export interface InstalledMod {
     enabled: boolean;
     wasmBytes?: Uint8Array;
     textureFiles?: Record<string, Uint8Array>;
+    audioFiles?: Record<string, Uint8Array>;
 }
 
 export interface MultiplayerModInfo {

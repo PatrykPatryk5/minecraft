@@ -143,6 +143,7 @@ export interface PlayerSaveState {
     dayTime: number;
     dimension: Dimension;
     seed: number;
+    worldName?: string;
     doors?: Record<string, number>;
     gameMode?: 'creative' | 'survival' | 'spectator';
 }

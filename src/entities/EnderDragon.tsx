@@ -8,6 +8,7 @@ import { playSound } from '../audio/sounds';
 
 import { EndCrystal } from './EndCrystal';
 import { BlockType } from '../core/blockTypes';
+import { emitXPOrb } from '../core/particles';
 
 const CRYSTAL_POSITIONS: [number, number, number][] = [
     [35, 95, 0], [-35, 95, 0], [0, 95, 35], [0, 95, -35],
@@ -34,11 +35,11 @@ export const EnderDragon: React.FC = () => {
         const dragonPos = ref.current.position;
         angle.current += delta * 0.5;
 
-        // Healing
-        if (activeCrystals.length > 0) {
+        // Healing (skip state updates when already at max health)
+        if (activeCrystals.length > 0 && health < maxHealth) {
             healTimer.current += delta;
             if (healTimer.current > 1) { // heal 1 per second per crystal
-                setHealth(h => Math.min(maxHealth, h + activeCrystals.length));
+                setHealth((h) => Math.min(maxHealth, h + activeCrystals.length));
                 healTimer.current = 0;
             }
         }
@@ -106,6 +107,11 @@ export const EnderDragon: React.FC = () => {
             playSound('hurt', [ref.current.position.x, ref.current.position.y, ref.current.position.z]);
         }
         if (newHealth <= 0) {
+            const s = useGameStore.getState();
+            s.setDragonDefeated(true);
+            playSound('roar', [0, 90, 0]);
+            playSound('levelup');
+            emitXPOrb(0, 84, 0);
             spawnExitPortal();
         }
     };

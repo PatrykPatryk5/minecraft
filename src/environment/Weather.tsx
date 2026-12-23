@@ -12,6 +12,7 @@ import { useFrame } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import useGameStore from '../store/gameStore';
+import { getGraphicsProfile } from '../core/graphicsProfiles';
 import { getBiome } from '../core/terrainGen';
 
 const RADIUS = 96;
@@ -78,7 +79,7 @@ const WeatherParticles: React.FC = () => {
     const playerChunkZ = useGameStore((s) => Math.floor(s.playerPos[2] / 16));
     const graphics = useGameStore((s) => s.settings.graphics);
     const isSnow = useMemo(() => getBiome(playerChunkX * 16, playerChunkZ * 16) === 'snowy', [playerChunkX, playerChunkZ]);
-    const count = graphics === 'potato' ? 900 : graphics === 'fast' ? 1800 : graphics === 'fabulous' ? 6500 : 3800;
+    const count = getGraphicsProfile(graphics).weatherParticles;
 
     const particles = useMemo(() => {
         const positions = new Float32Array(count * 3);
@@ -116,32 +117,37 @@ const WeatherParticles: React.FC = () => {
         const safeIntensity = Number.isFinite(intensity) ? THREE.MathUtils.clamp(intensity, 0, 1) : 0;
         const activeCount = Math.floor(count * safeIntensity);
 
-        for (let i = 0; i < activeCount; i++) {
-            // Vertical fall
-            particles.positions[i * 3 + 1] -= particles.velocities[i] * dt;
-            // Wind drift
-            particles.positions[i * 3] += particles.drifts[i * 2] * dt * 2;
-            particles.positions[i * 3 + 2] += particles.drifts[i * 2 + 1] * dt * 2;
+        // Set uniform rain scale/rotation ONCE outside the 9,000-particle loop.
+        if (!isSnow) {
+            dummy.scale.set(0.015, 0.55, 0.015);
+            dummy.rotation.set(0, 0, 0.08);
+        } else {
+            dummy.scale.set(0.12, 0.12, 0.12);
+        }
 
-            if (particles.positions[i * 3 + 1] < -10) {
-                particles.positions[i * 3 + 1] = HEIGHT;
-                particles.positions[i * 3] = (Math.random() - 0.5) * RADIUS * 2;
-                particles.positions[i * 3 + 2] = (Math.random() - 0.5) * RADIUS * 2;
+        for (let i = 0; i < activeCount; i++) {
+            const i3 = i * 3;
+            const i2 = i * 2;
+            // Vertical fall
+            particles.positions[i3 + 1] -= particles.velocities[i] * dt;
+            // Wind drift
+            particles.positions[i3] += particles.drifts[i2] * dt * 2;
+            particles.positions[i3 + 2] += particles.drifts[i2 + 1] * dt * 2;
+
+            if (particles.positions[i3 + 1] < -10) {
+                particles.positions[i3 + 1] = HEIGHT;
+                particles.positions[i3] = (Math.random() - 0.5) * RADIUS * 2;
+                particles.positions[i3 + 2] = (Math.random() - 0.5) * RADIUS * 2;
             }
 
             dummy.position.set(
-                px + particles.positions[i * 3],
-                py + particles.positions[i * 3 + 1],
-                pz + particles.positions[i * 3 + 2],
+                px + particles.positions[i3],
+                py + particles.positions[i3 + 1],
+                pz + particles.positions[i3 + 2],
             );
 
             if (isSnow) {
-                dummy.scale.set(0.12, 0.12, 0.12);
-                dummy.rotation.set(0, particles.positions[i * 3] * 0.01, 0);
-            } else {
-                // Rain: tall thin streak, slight wind tilt
-                dummy.scale.set(0.015, 0.55, 0.015);
-                dummy.rotation.z = 0.08; // slight slant
+                dummy.rotation.set(0, particles.positions[i3] * 0.01, 0);
             }
 
             dummy.updateMatrix();

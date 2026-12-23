@@ -13,6 +13,10 @@ import { attackMob } from '../mobs/MobSystem';
 import { playSound } from '../audio/sounds';
 
 const MOB_HIT_CHECK_INTERVAL = 1 / 30;
+const SHAFT_GEO = new THREE.CylinderGeometry(0.02, 0.02, 0.7, 6);
+const SHAFT_MAT = new THREE.MeshStandardMaterial({ color: '#8b5a2b' });
+const FEATHER_GEO = new THREE.BoxGeometry(0.1, 0.1, 0.01);
+const FEATHER_MAT = new THREE.MeshStandardMaterial({ color: 'white' });
 
 const Arrow: React.FC<{ id: string; initialPos: [number, number, number]; initialVel: [number, number, number] }> = ({ id, initialPos, initialVel }) => {
     const rbRef = useRef<RapierRigidBody>(null);
@@ -77,14 +81,8 @@ const Arrow: React.FC<{ id: string; initialPos: [number, number, number]; initia
             ccd={true}
             gravityScale={1.5} // Faster drop for better arc
         >
-            <mesh ref={meshRef} castShadow>
-                <cylinderGeometry args={[0.02, 0.02, 0.7, 8]} />
-                <meshStandardMaterial color="#8b5a2b" />
-                {/* Feathers */}
-                <mesh position={[0, -0.3, 0]}>
-                    <boxGeometry args={[0.1, 0.1, 0.01]} />
-                    <meshStandardMaterial color="white" />
-                </mesh>
+            <mesh ref={meshRef} geometry={SHAFT_GEO} material={SHAFT_MAT} castShadow>
+                <mesh position={[0, -0.3, 0]} geometry={FEATHER_GEO} material={FEATHER_MAT} />
             </mesh>
         </RigidBody>
     );

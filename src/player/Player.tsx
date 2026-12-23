@@ -26,7 +26,7 @@ import { BLOCK_DATA, BlockType, getBlockDrop } from '../core/blockTypes';
 import { getConnection } from '../multiplayer/ConnectionManager';
 import { getSpawnHeight, MAX_HEIGHT } from '../core/terrainGen';
 import { emitBlockBreak, emitLandingDust, emitWaterSplash } from '../core/particles';
-import { playSound, startAmbience, updateListener, updateEnvironment } from '../audio/sounds';
+import { playSound, playBlockBreakSound, playBlockPlaceSound, startAmbience, updateListener, updateEnvironment } from '../audio/sounds';
 import { checkWaterFill, spreadWater, placeSponge } from '../core/waterSystem';
 import { handleBlockAction, isOnLadder } from '../core/blockActions';
 import { attackMob } from '../mobs/MobSystem';
@@ -370,8 +370,8 @@ const Player: React.FC = () => {
             if (e.button === 0) {
                 miningHeld.current = true;
                 // ── Break Block or Attack Mob ──
-                const dir = camera.getWorldDirection(new THREE.Vector3());
-                const attackOrigin = camera.getWorldPosition(new THREE.Vector3());
+                const dir = camera.getWorldDirection(rayDirRef.current);
+                const attackOrigin = camera.getWorldPosition(forwardVec.current);
                 // Use ID-based damage map for accuracy
                 let damage = selected ? (WEAPON_DAMAGE[selected] ?? 2) : 2;
                 // Sharpness enchant: +0.5 per level (rounds to +1 per 2 levels)
@@ -407,7 +407,7 @@ const Player: React.FC = () => {
                     // Creative = instant break
                     if (s.gameMode === 'creative') {
                         emitBlockBreak(bx, by, bz, type);
-                        playSound('break', [bx, by, bz]);
+                        playBlockBreakSound(type, [bx, by, bz]);
                         s.removeBlock(bx, by, bz);
                         bumpAround(bx, bz);
                         checkWaterFill(bx, by, bz);
@@ -427,7 +427,7 @@ const Player: React.FC = () => {
 
                     // Instant break blocks (breakTime = 0)
                     emitBlockBreak(bx, by, bz, type);
-                    playSound('break', [bx, by, bz]);
+                    playBlockBreakSound(type, [bx, by, bz]);
                     s.removeBlock(bx, by, bz);
                     bumpAround(bx, bz);
                     checkWaterFill(bx, by, bz);
@@ -463,7 +463,7 @@ const Player: React.FC = () => {
                         playSound('pop');
                     }
                     if (selected === BlockType.ENDER_PEARL && s.gameMode !== 'spectator') {
-                        const dir = camera.getWorldDirection(new THREE.Vector3());
+                        const dir = camera.getWorldDirection(rayDirRef.current);
                         const vel: [number, number, number] = [dir.x * 25, dir.y * 25 + 2, dir.z * 25];
                         s.addPearl([camera.position.x, camera.position.y, camera.position.z], vel);
                         s.consumeHotbarItem(s.hotbarSlot);
@@ -567,8 +567,7 @@ const Player: React.FC = () => {
                 }
 
                 if (selected === BlockType.PISTON || selected === BlockType.PISTON_STICKY) {
-                    const dir = new THREE.Vector3();
-                    camera.getWorldDirection(dir);
+                    const dir = camera.getWorldDirection(rayDirRef.current);
                     dir.negate();
                     let pDir = 0;
                     if (Math.abs(dir.y) > Math.abs(dir.x) && Math.abs(dir.y) > Math.abs(dir.z)) {
@@ -586,7 +585,7 @@ const Player: React.FC = () => {
 
                 s.addBlock(px, py, pz, selected);
                 s.consumeHotbarItem(s.hotbarSlot);
-                playSound('place', [px, py, pz]);
+                playBlockPlaceSound(selected, [px, py, pz]);
                 bumpAround(px, pz);
                 if (selected === BlockType.WATER) spreadWater(px, py, pz);
                 if (selected === BlockType.LAVA) spreadLava(px, py, pz);
@@ -608,7 +607,7 @@ const Player: React.FC = () => {
                     const s = storeRef.current;
                     const power = Math.min(1.0, bowCharge.current);
                     if (power > 0.1) {
-                        const dir = camera.getWorldDirection(new THREE.Vector3());
+                        const dir = camera.getWorldDirection(rayDirRef.current);
                         const velocity: [number, number, number] = [
                             dir.x * 30 * power,
                             dir.y * 30 * power,
@@ -1306,7 +1305,7 @@ const Player: React.FC = () => {
                     if (tType && tType !== BlockType.BEDROCK) {
                         if (mode === 'creative') {
                             emitBlockBreak(tbx, tby, tbz, tType);
-                            playSound('break', [tbx, tby, tbz]);
+                            playBlockBreakSound(tType, [tbx, tby, tbz]);
                             s.removeBlock(tbx, tby, tbz);
                             bumpAround(tbx, tbz);
                             checkWaterFill(tbx, tby, tbz);
@@ -1319,7 +1318,7 @@ const Player: React.FC = () => {
                                 miningProgress.current = 0;
                             } else {
                                 emitBlockBreak(tbx, tby, tbz, tType);
-                                playSound('break', [tbx, tby, tbz]);
+                                playBlockBreakSound(tType, [tbx, tby, tbz]);
                                 s.removeBlock(tbx, tby, tbz);
                                 bumpAround(tbx, tbz);
                                 checkWaterFill(tbx, tby, tbz);
@@ -1382,7 +1381,7 @@ const Player: React.FC = () => {
                             if (miningProgress.current >= 1) {
                                 // Block broken!
                                 emitBlockBreak(mbx, mby, mbz, mType);
-                                playSound('break', [mbx, mby, mbz]);
+                                playBlockBreakSound(mType, [mbx, mby, mbz]);
                                 s.removeBlock(mbx, mby, mbz);
                                 bumpAround(mbx, mbz);
                                 checkWaterFill(mbx, mby, mbz);

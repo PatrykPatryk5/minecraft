@@ -42,19 +42,21 @@ export const plantSeed = (x: number, y: number, z: number): boolean => {
 };
 
 /**
- * Checks for water within range and hydrates farmland.
- * (In this simplified version, Farmland doesn't have a "wet" metadata state visually yet,
- * but let's assume we might change texture or just use logic).
- * 
- * Logic: If water is near, it is hydrated.
- * Actually, MC stores hydration level (0-7).
- * For now, we just proceed.
+ * Checks whether farmland at (x, y, z) has water within HYDRATION_RANGE.
+ * Returns true if hydrated, false otherwise.
  */
-export const updateFarmland = (x: number, y: number, z: number) => {
-    // Check 4 blocks radius for water
-    // ... logic placeholder
-    // In a real implementation we would update block metadata/state.
-    // Here we can just assume it IS hydrated if near water during growth tick.
+export const updateFarmland = (x: number, y: number, z: number): boolean => {
+    const s = useGameStore.getState();
+    for (let dx = -HYDRATION_RANGE; dx <= HYDRATION_RANGE; dx++) {
+        for (let dz = -HYDRATION_RANGE; dz <= HYDRATION_RANGE; dz++) {
+            const b = s.getBlock(x + dx, y, z + dz);
+            const bUp = s.getBlock(x + dx, y + 1, z + dz);
+            if (b === BlockType.WATER || bUp === BlockType.WATER) {
+                return true;
+            }
+        }
+    }
+    return false;
 };
 
 /**
@@ -66,28 +68,9 @@ export const growCrop = (x: number, y: number, z: number) => {
 
     // Check if it's a crop stage 0-6
     if (block >= BlockType.WHEAT_0 && block < BlockType.WHEAT_7) {
-        // Hydration check: look for water efficiently
-        let hydrated = false;
-        // Simple optimization: check only same level +1/-1 y?
-        // MC: Water at same level or 1 block up, within 4 blocks horizontal.
-        const r = 4;
-        const cy = y - 1; // Farmland is below crop
-
-        // Scan for water
-        search:
-        for (let dx = -r; dx <= r; dx++) {
-            for (let dz = -r; dz <= r; dz++) {
-                const b = s.getBlock(x + dx, cy, z + dz);
-                const bUp = s.getBlock(x + dx, cy + 1, z + dz);
-                if (b === BlockType.WATER || bUp === BlockType.WATER) {
-                    hydrated = true;
-                    break search;
-                }
-            }
-        }
+        const hydrated = updateFarmland(x, y - 1, z);
 
         // Hydrated crops grow faster (higher chance)
-        // Values: 10% base, 50% if hydrated?
         const chance = hydrated ? 0.4 : 0.05;
 
         if (Math.random() < chance) {

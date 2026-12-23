@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import useGameStore from '../store/gameStore';
 import { getConnection } from '../multiplayer/ConnectionManager';
+import { getDirectP2P } from '../multiplayer/DirectP2P';
 import { PROTOCOL_VERSION } from '../multiplayer/protocol';
 
 interface RecentServer {
@@ -23,6 +24,10 @@ const MultiplayerScreen: React.FC = () => {
     const [password, setPassword] = useState('');
     const [lobbies, setLobbies] = useState<any[]>([]);
     const [recentServers, setRecentServers] = useState<RecentServer[]>([]);
+    const [directMode, setDirectMode] = useState(false);
+    const [directOfferCode, setDirectOfferCode] = useState('');
+    const [directAnswerCode, setDirectAnswerCode] = useState('');
+    const [directInput, setDirectInput] = useState('');
 
     const fetchLobbies = async () => {
         try {
@@ -77,8 +82,9 @@ const MultiplayerScreen: React.FC = () => {
         try {
             const conn = getConnection();
             const id = await conn.hostGame(playerName, isPublic, password);
-            setStatus('Serwer uruchomiony!');
+            setStatus('Serwer uruchomiony! Udostępnij kod i wejdź do świata — gracze dołączą automatycznie.');
             setHostedId(id);
+            await navigator.clipboard?.writeText(id).catch(() => {});
         } catch (e: any) {
             setStatus('Błąd serwera: ' + e.message);
         }
@@ -117,31 +123,134 @@ const MultiplayerScreen: React.FC = () => {
         setScreen('playing');
     };
 
+    const handleDirectHost = async () => {
+        setConnecting(true);
+        try {
+            const direct = getDirectP2P();
+            direct.setStatusListener((msg) => setStatus(msg));
+            const code = await direct.createHostOffer(playerName);
+            setDirectOfferCode(code);
+            await navigator.clipboard?.writeText(code).catch(() => {});
+        } catch (e: any) {
+            setStatus('Błąd Direct P2P: ' + e.message);
+        }
+        setConnecting(false);
+    };
+
+    const handleDirectAcceptAnswer = async () => {
+        if (!directInput.trim()) return;
+        try {
+            const direct = getDirectP2P();
+            await direct.acceptHostAnswer(directInput);
+        } catch (e: any) {
+            setStatus('Błąd odpowiedzi SDP: ' + e.message);
+        }
+    };
+
+    const handleDirectJoinOffer = async () => {
+        if (!directInput.trim()) return;
+        setConnecting(true);
+        try {
+            const direct = getDirectP2P();
+            direct.setStatusListener((msg) => setStatus(msg));
+            const answer = await direct.createClientAnswer(directInput, playerName);
+            setDirectAnswerCode(answer);
+            await navigator.clipboard?.writeText(answer).catch(() => {});
+        } catch (e: any) {
+            setStatus('Błąd oferty SDP: ' + e.message);
+        }
+        setConnecting(false);
+    };
+
     return (
         <div className="main-menu">
             <div className="menu-bg" />
-            <div className="menu-content" style={{ width: '500px', maxHeight: '90vh', overflowY: 'auto' }}>
-                <div className="screen-title" style={{ fontSize: '32px', marginBottom: '20px' }}>Multiplayer</div>
+            <div className="menu-content">
+                <div style={{ width: 'min(560px, 88vw)', maxHeight: '80vh', overflowY: 'auto', overflowX: 'hidden', display: 'flex', flexDirection: 'column', gap: '16px', padding: '4px 6px', boxSizing: 'border-box' }}>
+                <div className="screen-title" style={{ fontSize: '24px', textAlign: 'center', marginBottom: '4px' }}>Multiplayer</div>
 
-                <div className="form-group" style={{ marginBottom: '25px' }}>
-                    <label style={{ color: '#ccc', textShadow: '1px 1px #000' }}>Nazwa gracza</label>
+                <div className="form-group" style={{ marginBottom: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <label style={{ color: '#ccc', fontSize: '10px', textShadow: '1px 1px #000' }}>Nazwa gracza</label>
                     <input
                         className="mc-input"
                         value={playerName}
                         onChange={(e) => setPlayerName(e.target.value)}
                         maxLength={16}
                         placeholder="Steve"
-                        style={{ height: '40px', fontSize: '18px' }}
+                        style={{ width: '100%', height: '38px', fontSize: '12px', boxSizing: 'border-box' }}
                     />
                 </div>
 
-                {!hostedId ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <button
+                        className={`mc-btn ${!directMode ? 'primary' : ''}`}
+                        onClick={() => setDirectMode(false)}
+                        style={{ fontSize: '9px', padding: '10px 8px', lineHeight: 1.4 }}
+                    >
+                        🌐 Lobby / PeerJS
+                    </button>
+                    <button
+                        className={`mc-btn ${directMode ? 'primary' : ''}`}
+                        onClick={() => setDirectMode(true)}
+                        style={{ fontSize: '9px', padding: '10px 8px', lineHeight: 1.4 }}
+                    >
+                        ⚡ Direct P2P (0 sygn.)
+                    </button>
+                </div>
+
+                {directMode ? (
+                    <div className="mc-container" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '15px' }}>
+                        <p style={{ color: '#aaa', fontSize: '12px', margin: 0 }}>
+                            Bezpośrednie połączenie WebRTC bez żadnego serwera sygnalizacji ani PeerJS.
+                            Skopiuj i wklej kod SDP przez komunikator (lub otwórz 2 karty w tej samej przeglądarce — połączy się automatycznie).
+                        </p>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            <button className="mc-btn primary" disabled={connecting} onClick={handleDirectHost} style={{ flex: 1 }}>
+                                1. Hostuj (utwórz ofertę)
+                            </button>
+                            <button className="mc-btn" onClick={handlePlayAsHost} style={{ flex: 1 }}>
+                                ▶ Wejdź do świata
+                            </button>
+                        </div>
+                        {directOfferCode && (
+                            <div>
+                                <label style={{ color: '#5f5', fontSize: '11px' }}>Kod oferty hosta (skopiowano, wyślij znajomemu):</label>
+                                <textarea className="mc-input" readOnly value={directOfferCode} rows={3} style={{ width: '100%', fontSize: '10px' }} />
+                            </div>
+                        )}
+                        <div>
+                            <label style={{ color: '#aaa', fontSize: '11px' }}>Wklej kod oferty (jako gracz) lub odpowiedzi (jako host):</label>
+                            <textarea
+                                className="mc-input"
+                                value={directInput}
+                                onChange={(e) => setDirectInput(e.target.value)}
+                                placeholder="Wklej kod base64 SDP..."
+                                rows={3}
+                                style={{ width: '100%', fontSize: '10px' }}
+                            />
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            <button className="mc-btn" disabled={connecting} onClick={handleDirectJoinOffer} style={{ flex: 1 }}>
+                                2. Dołącz (wygeneruj odpowiedź)
+                            </button>
+                            <button className="mc-btn" disabled={connecting || !directOfferCode} onClick={handleDirectAcceptAnswer} style={{ flex: 1 }}>
+                                3. Zatwierdź odpowiedź (host)
+                            </button>
+                        </div>
+                        {directAnswerCode && (
+                            <div>
+                                <label style={{ color: '#5f5', fontSize: '11px' }}>Twoja odpowiedź SDP (skopiowano, wyślij hostowi):</label>
+                                <textarea className="mc-input" readOnly value={directAnswerCode} rows={3} style={{ width: '100%', fontSize: '10px' }} />
+                            </div>
+                        )}
+                    </div>
+                ) : !hostedId ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                         {/* Public Lobbies */}
                         <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                                <label style={{ color: '#aaa', fontSize: '14px' }}>Dostępne Serwery</label>
-                                <button className="mc-btn" onClick={() => fetchLobbies()} style={{ padding: '4px 8px', fontSize: '12px', minWidth: 'auto' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '8px' }}>
+                                <label style={{ color: '#aaa', fontSize: '10px', whiteSpace: 'nowrap' }}>Dostępne Serwery</label>
+                                <button className="mc-btn" onClick={() => fetchLobbies()} style={{ width: 'auto', padding: '6px 14px', fontSize: '9px' }}>
                                     Odśwież
                                 </button>
                             </div>
@@ -209,26 +318,26 @@ const MultiplayerScreen: React.FC = () => {
                             </div>
                         )}
 
-                        <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '20px' }}>
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
-                                <div>
-                                    <label style={{ color: '#aaa', fontSize: '12px', marginBottom: '5px', display: 'block' }}>Ręczne Dołączenie (KOD)</label>
+                        <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: '16px' }}>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', alignItems: 'end' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <label style={{ color: '#aaa', fontSize: '9px', lineHeight: 1.4 }}>Ręczne dołączenie (KOD)</label>
                                     <input
                                         className="mc-input"
                                         value={hostIdInput}
                                         onChange={(e) => setHostIdInput(e.target.value)}
                                         placeholder="KOD-123"
-                                        style={{ height: '35px' }}
+                                        style={{ width: '100%', height: '36px', boxSizing: 'border-box' }}
                                     />
-                                    <button className="mc-btn primary" onClick={() => handleJoin()} disabled={connecting} style={{ marginTop: '10px', width: '100%' }}>
+                                    <button className="mc-btn primary" onClick={() => handleJoin()} disabled={connecting} style={{ width: '100%' }}>
                                         {connecting ? 'Łączenie...' : 'Dołącz'}
                                     </button>
                                 </div>
-                                <div>
-                                    <label style={{ color: '#aaa', fontSize: '12px', marginBottom: '5px', display: 'block' }}>Stwórz własny serwer</label>
-                                    <div style={{ display: 'flex', gap: '4px', marginBottom: '8px' }}>
-                                        <button className={`mc-btn ${isPublic ? 'active' : ''}`} onClick={() => setIsPublic(true)} style={{ flex: 1, padding: '4px', minWidth: 'auto', fontSize: '11px' }}>WAN</button>
-                                        <button className={`mc-btn ${!isPublic ? 'active' : ''}`} onClick={() => setIsPublic(false)} style={{ flex: 1, padding: '4px', minWidth: 'auto', fontSize: '11px' }}>LAN</button>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                    <label style={{ color: '#aaa', fontSize: '9px', lineHeight: 1.4 }}>Stwórz własny serwer</label>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                                        <button className={`mc-btn ${isPublic ? 'active' : ''}`} onClick={() => setIsPublic(true)} style={{ padding: '8px 6px', fontSize: '9px' }}>WAN</button>
+                                        <button className={`mc-btn ${!isPublic ? 'active' : ''}`} onClick={() => setIsPublic(false)} style={{ padding: '8px 6px', fontSize: '9px' }}>LAN</button>
                                     </div>
                                     <button className="mc-btn" onClick={handleHost} disabled={connecting} style={{ width: '100%' }}>
                                         Hostuj
@@ -241,11 +350,18 @@ const MultiplayerScreen: React.FC = () => {
                     <div className="mc-container" style={{ textAlign: 'center', padding: '30px' }}>
                         <h2 style={{ color: '#55ff55', marginTop: 0 }}>Serwer Gotowy!</h2>
                         <p style={{ color: '#ccc', marginBottom: '20px' }}>Udostępnij ten kod innym:</p>
-                        <div style={{ background: '#000', padding: '15px', fontSize: '24px', letterSpacing: '4px', color: '#fff', border: '2px dashed #55ff55', marginBottom: '30px' }}>
+                        <div style={{ background: '#000', padding: '15px', fontSize: '24px', letterSpacing: '4px', color: '#fff', border: '2px dashed #55ff55', marginBottom: '12px', wordBreak: 'break-all' }}>
                             {hostedId}
                         </div>
+                        <button
+                            className="mc-btn"
+                            onClick={() => void navigator.clipboard?.writeText(hostedId).catch(() => {})}
+                            style={{ width: '100%', marginBottom: '12px' }}
+                        >
+                            📋 Kopiuj kod dołączenia
+                        </button>
                         <button className="mc-btn primary" onClick={handlePlayAsHost} style={{ width: '100%', height: '50px', fontSize: '20px' }}>
-                            Rozpocznij Grę
+                            ▶ Rozpocznij Grę (wszyscy dołączą do tego świata)
                         </button>
                     </div>
                 )}
@@ -264,8 +380,9 @@ const MultiplayerScreen: React.FC = () => {
                     </div>
                 )}
 
-                <div style={{ marginTop: '30px', display: 'flex', justifyContent: 'center' }}>
+                <div style={{ marginTop: '6px', display: 'flex', justifyContent: 'center' }}>
                     <button className="mc-btn" onClick={() => setScreen('mainMenu')} style={{ width: '200px' }}>Wstecz</button>
+                </div>
                 </div>
             </div>
 

@@ -4,11 +4,13 @@
  */
 
 import React, { useState, useEffect, useRef } from 'react';
-import useGameStore from '../store/gameStore';
+import useGameStore, { MAX_RENDER_DISTANCE } from '../store/gameStore';
 import type { GameMode, Difficulty } from '../store/gameStore';
 import { DEFAULT_HOTBAR, EMPTY_HOTBAR } from '../core/blockTypes';
-import { exportWorldToFile, importWorldFromFile } from '../core/storage';
+import { exportWorldToFile, importWorldFromFile, clearAllChunks, clearPlayerState, loadPlayerState } from '../core/storage';
 import { getAvailableLanguages, useTranslation } from '../i18n/localization';
+import { GRAPHICS_PROFILE_ORDER, GRAPHICS_PROFILES } from '../core/graphicsProfiles';
+import { registerCustomMusicTrack, playCustomMusicTrack } from '../audio/sounds';
 import ModsScreen from './ModsScreen';
 
 const SPLASHES = [
@@ -22,22 +24,39 @@ const MenuHome: React.FC = () => {
     const t = useTranslation();
     const setScreen = useGameStore((s) => s.setScreen);
     const loadWorldFromStorage = useGameStore((s) => s.loadWorldFromStorage);
+    const setPreparation = useGameStore((s) => s.setPreparation);
     const [splash] = useState(() => SPLASHES[Math.floor(Math.random() * SPLASHES.length)]);
     const [hasSave, setHasSave] = useState(false);
+    const [savedWorldInfo, setSavedWorldInfo] = useState<{ name: string; seed: number } | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     // Initial check for a saved world
     useEffect(() => {
-        // Check if there's a saved game
-        const stored = localStorage.getItem('mcraft_player_state');
-        setHasSave(!!stored);
+        const saved = loadPlayerState();
+        setHasSave(!!saved);
+        if (saved) {
+            setSavedWorldInfo({
+                name: saved.worldName || 'Zapisany Świat',
+                seed: saved.seed,
+            });
+        }
     }, []);
 
     const handleContinue = async () => {
+        setPreparation(2, t('loading.prepare.world'));
+        setScreen('preparing');
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
         const success = await loadWorldFromStorage();
         if (success) {
-            setScreen('playing');
+            try {
+                const { prepareGameAssets } = await import('../core/assetPreparation');
+                await prepareGameAssets((progress, statusKey) => setPreparation(progress, t(statusKey)));
+            } catch (error) {
+                console.error('[MC] Asset preparation failed; continuing with fallback textures:', error);
+                setPreparation(65, `${t('loading.prepare.fallback')}: ${error instanceof Error ? error.message : String(error)}`);
+            }
         } else {
+            setScreen('mainMenu');
             alert("Brak zapisu lub plik uszkodzony!");
         }
     };
@@ -79,7 +98,7 @@ const MenuHome: React.FC = () => {
             <div className="menu-buttons">
                 {hasSave ? (
                     <button className="mc-btn primary" onClick={(e) => { e.stopPropagation(); handleContinue(); }}>
-                        🟢 {t('menu.continue')}
+                        🟢 {t('menu.continue')}{savedWorldInfo ? ` (${savedWorldInfo.name})` : ''}
                     </button>
                 ) : null}
 
@@ -134,6 +153,9 @@ const WorldCreate: React.FC = () => {
     const setGameMode = useGameStore((s) => s.setGameMode);
     const resetWorld = useGameStore((s) => s.resetWorld);
     const setWorldSeed = useGameStore((s) => s.setWorldSeed);
+    const setWorldNameStore = useGameStore((s) => s.setWorldName);
+    const saveGame = useGameStore((s) => s.saveGame);
+    const setPreparation = useGameStore((s) => s.setPreparation);
     const gameMode = useGameStore((s) => s.gameMode);
     const setHotbar = useGameStore((s) => s.setHotbar);
     const settings = useGameStore((s) => s.settings);
@@ -157,20 +179,47 @@ const WorldCreate: React.FC = () => {
         hard: `💀 ${t('world.difficulty.hard')}`,
     };
 
-    const hashSeed = (s: string): number => {
-        let h = 0;
-        for (let i = 0; i < s.length; i++) {
-            h = ((h << 5) - h) + s.charCodeAt(i);
-            h = h & h;
+    const generateRandomSeed = (): number => {
+        try {
+            const buf = new Uint32Array(1);
+            crypto.getRandomValues(buf);
+            return (buf[0] % 2147483646) + 1;
+        } catch {
+            return Math.floor(Math.random() * 2147483646) + 1;
         }
-        return Math.abs(h) || 1;
     };
 
-    const startGame = () => {
-        const finalSeed = seed.trim()
-            ? (/^\d+$/.test(seed.trim()) ? parseInt(seed.trim()) : hashSeed(seed.trim()))
-            : Math.floor(Math.random() * 2147483647);
+    const hashSeed = (s: string): number => {
+        // FNV-1a 32-bit hash for strong avalanche across text seeds
+        let h = 2166136261;
+        for (let i = 0; i < s.length; i++) {
+            h ^= s.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return ((h >>> 0) % 2147483646) + 1;
+    };
 
+    const startGame = async () => {
+        const trimmedSeed = seed.trim();
+        const finalSeed = trimmedSeed
+            ? (/^-?\d+$/.test(trimmedSeed)
+                ? (Math.abs(parseInt(trimmedSeed, 10)) % 2147483646) + 1
+                : hashSeed(trimmedSeed))
+            : generateRandomSeed();
+        const finalWorldName = worldName.trim() || 'Nowy Świat';
+
+        // Clear any previous world's chunks & player state from IndexedDB/localStorage
+        // so the newly created world ALWAYS generates fresh terrain from `finalSeed`.
+        setPreparation(0, t('loading.prepare.world'));
+        setScreen('preparing');
+        try {
+            await clearAllChunks();
+            clearPlayerState();
+        } catch (error) {
+            console.warn('[MC] Could not clear previous world storage:', error);
+        }
+
+        setWorldNameStore(finalWorldName);
         setWorldSeed(finalSeed);
         setGameMode(mode);
         updateSettings({ difficulty: diff });
@@ -182,8 +231,18 @@ const WorldCreate: React.FC = () => {
             setHotbar(EMPTY_HOTBAR.map(() => ({ id: 0, count: 0 })));
         }
 
-        console.log(`[MC] Starting world "${worldName}" seed: ${finalSeed}, mode: ${mode}, diff: ${diff}`);
-        setScreen('playing');
+        // Persist the brand-new world metadata immediately so Continue works right away.
+        saveGame();
+
+        console.log(`[MC] Starting NEW world "${finalWorldName}" seed: ${finalSeed}, mode: ${mode}, diff: ${diff}`);
+        setPreparation(5, t('loading.prepare.textures'));
+        try {
+            const { prepareGameAssets } = await import('../core/assetPreparation');
+            await prepareGameAssets((progress, statusKey) => setPreparation(progress, t(statusKey)));
+        } catch (error) {
+            console.error('[MC] Asset preparation failed; continuing with fallback textures:', error);
+            setPreparation(65, `${t('loading.prepare.fallback')}: ${error instanceof Error ? error.message : String(error)}`);
+        }
     };
 
     return (
@@ -197,7 +256,18 @@ const WorldCreate: React.FC = () => {
 
             <div className="form-group">
                 <label>{t('world.seed')}</label>
-                <input className="mc-input" value={seed} onChange={(e) => setSeed(e.target.value)} placeholder={t('world.random_seed')} />
+                <div style={{ display: 'flex', gap: 8 }}>
+                    <input className="mc-input" style={{ flex: 1 }} value={seed} onChange={(e) => setSeed(e.target.value)} placeholder={t('world.random_seed')} />
+                    <button
+                        type="button"
+                        className="mc-btn"
+                        style={{ width: 'auto', padding: '0 14px', minWidth: 48 }}
+                        title="Wylosuj seed"
+                        onClick={() => setSeed(String(generateRandomSeed()))}
+                    >
+                        🎲
+                    </button>
+                </div>
             </div>
 
             <div className="form-group">
@@ -265,7 +335,7 @@ const SettingsScreen: React.FC = () => {
                 </div>
                 <div className="setting-item">
                     <label>{t('settings.render_distance')}: <strong>{settings.renderDistance}</strong> {settings.language === 'en' ? 'chunks' : 'chunków'} {settings.renderDistance > 12 && <span style={{ color: '#fa0', fontSize: '0.8em' }}>({t('settings.recommended')})</span>}</label>
-                    <input type="range" min={2} max={32} value={settings.renderDistance} onChange={(e) => updateSettings({ renderDistance: +e.target.value })} className="mc-slider" />
+                    <input type="range" min={2} max={MAX_RENDER_DISTANCE} value={settings.renderDistance} onChange={(e) => updateSettings({ renderDistance: +e.target.value })} className="mc-slider" />
                 </div>
                 <div className="setting-item">
                     <label>{t('settings.fov')}: <strong>{settings.fov}°</strong></label>
@@ -288,15 +358,16 @@ const SettingsScreen: React.FC = () => {
                     <input type="range" min={1} max={200} value={settings.brightness * 100} onChange={(e) => updateSettings({ brightness: +e.target.value / 100 })} className="mc-slider" />
                 </div>
                 <div className="setting-item">
-                    <label>{t('settings.graphics')}: <strong>{settings.graphics}</strong></label>
+                    <label>{t('settings.graphics')}: <strong>{t(GRAPHICS_PROFILES[settings.graphics].labelKey)}</strong></label>
                     <div className="mode-selector">
-                        {(['fast', 'fancy', 'fabulous'] as const).map((g) => (
-                            <button key={g} className={`mode-btn${settings.graphics === g ? ' active' : ''}`} onClick={() => updateSettings({ graphics: g })}>
-                                {g === 'fast' && `⚡ ${t('settings.quality.fast')}`}
-                                {g === 'fancy' && `🎨 ${t('settings.quality.fancy')}`}
-                                {g === 'fabulous' && `✨ ${t('settings.quality.fabulous')}`}
-                            </button>
-                        ))}
+                        {GRAPHICS_PROFILE_ORDER.map((g) => {
+                            const p = GRAPHICS_PROFILES[g];
+                            return (
+                                <button key={g} className={`mode-btn${settings.graphics === g ? ' active' : ''}`} onClick={() => updateSettings({ graphics: g })}>
+                                    {p.icon} {t(p.labelKey)}
+                                </button>
+                            );
+                        })}
                     </div>
                 </div>
                 <div className="setting-item">
@@ -342,6 +413,27 @@ const SettingsScreen: React.FC = () => {
             </div>
 
             <div className="menu-buttons" style={{ marginTop: 16, gap: 8, display: 'flex', flexDirection: 'column' }}>
+                <label className="mc-btn" style={{ cursor: 'pointer', textAlign: 'center' }}>
+                    🎵 Eksperymentalny MP3 (muzyka)
+                    <input
+                        type="file"
+                        accept=".mp3,audio/mpeg,audio/*"
+                        style={{ display: 'none' }}
+                        onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const bytes = new Uint8Array(await file.arrayBuffer());
+                            const ok = await registerCustomMusicTrack(file.name, bytes);
+                            if (ok) {
+                                playCustomMusicTrack(file.name, true);
+                                alert(`Załadowano i uruchomiono utwór MP3: ${file.name}`);
+                            } else {
+                                alert('Nie udało się zdekodować pliku MP3.');
+                            }
+                            e.target.value = '';
+                        }}
+                    />
+                </label>
                 <button className="mc-btn" onClick={() => setScreen('keybinds')}>🎮 {t('settings.controls')}</button>
                 <button className="mc-btn" onClick={() => setScreen('mainMenu')}>← {t('menu.back')}</button>
             </div>

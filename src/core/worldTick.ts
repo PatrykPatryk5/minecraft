@@ -1,6 +1,6 @@
 
 import useGameStore from '../store/gameStore';
-import { BlockType } from './blockTypes';
+import { BLOCK_DATA, BlockType } from './blockTypes';
 import { growCrop, updateFarmland, growSapling } from './farmingSystem';
 import { CHUNK_SIZE, CHUNK_VOLUME } from './terrainGen';
 
@@ -201,19 +201,19 @@ export const tickWorld = () => {
 
             // Logic
             if (block === BlockType.GRASS) {
-                // Grass Spread / Death
-                if (s.getBlock(wx, ly + 1, wz) !== BlockType.AIR) {
-                    // Block above = no light, grass dies
+                // Grass only dies beneath opaque solid blocks (not flowers, tall grass, snow, glass, or torches).
+                const above = s.getBlock(wx, ly + 1, wz);
+                if (above !== BlockType.AIR && BLOCK_DATA[above]?.solid && !BLOCK_DATA[above]?.transparent) {
                     s.addBlock(wx, ly, wz, BlockType.DIRT);
                 } else {
-                    // Spread to adjacent dirt at same or ±1 Y
                     const GX = [-1, 1, 0, 0, -1, 1, -1, 1];
                     const GZ = [0, 0, -1, 1, -1, 1, 1, -1];
                     const GY = [0, 0, 0, 0, 0, 0, -1, 1];
                     const gi = Math.floor(Math.random() * GX.length);
                     const nx = wx + GX[gi], ny = ly + GY[gi], nz = wz + GZ[gi];
+                    const targetAbove = s.getBlock(nx, ny + 1, nz);
                     if (s.getBlock(nx, ny, nz) === BlockType.DIRT &&
-                        s.getBlock(nx, ny + 1, nz) === BlockType.AIR) {
+                        (targetAbove === BlockType.AIR || BLOCK_DATA[targetAbove]?.transparent)) {
                         s.addBlock(nx, ny, nz, BlockType.GRASS);
                     }
                 }

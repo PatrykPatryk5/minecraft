@@ -18,7 +18,8 @@ import { MAX_HEIGHT } from '../core/terrainGen';
 
 // ─── Types ──────────────────────────────────────────────
 export type MobType = 'zombie' | 'skeleton' | 'creeper' | 'pig' | 'cow' | 'sheep'
-    | 'enderman' | 'spider' | 'blaze' | 'chicken' | 'wolf';
+    | 'enderman' | 'spider' | 'blaze' | 'chicken' | 'wolf' | 'villager' | 'iron_golem'
+    | 'witch' | 'pillager' | 'polar_bear';
 
 export interface Mob {
     id: number;
@@ -51,6 +52,11 @@ export const MOB_STATS: Record<MobType, { health: number; speed: number; damage:
     sheep: { health: 8, speed: 1.3, damage: 0, hostile: false, color: '#e8e8e8' },
     chicken: { health: 4, speed: 1.5, damage: 0, hostile: false, color: '#f5f5f0' },
     wolf: { health: 8, speed: 2.2, damage: 4, hostile: false, color: '#d0d0d0' },
+    villager: { health: 20, speed: 1.1, damage: 0, hostile: false, color: '#9c6c46' },
+    iron_golem: { health: 100, speed: 0.9, damage: 12, hostile: false, color: '#d8d4cc' },
+    witch: { health: 26, speed: 1.4, damage: 4, hostile: true, color: '#4d2b66' },
+    pillager: { health: 24, speed: 1.9, damage: 4, hostile: true, color: '#5c5f63' },
+    polar_bear: { health: 30, speed: 1.6, damage: 6, hostile: false, color: '#f2f2f2' },
 };
 
 // ─── Constants ──────────────────────────────────────────
@@ -77,6 +83,11 @@ const MOB_HITBOXES: Record<MobType, { height: number; radius: number }> = {
     sheep: { height: 1.15, radius: 0.42 },
     chicken: { height: 0.75, radius: 0.25 },
     wolf: { height: 0.75, radius: 0.35 },
+    villager: { height: 1.95, radius: 0.34 },
+    iron_golem: { height: 2.7, radius: 0.65 },
+    witch: { height: 1.95, radius: 0.34 },
+    pillager: { height: 1.95, radius: 0.34 },
+    polar_bear: { height: 1.4, radius: 0.65 },
 };
 
 let nextMobId = 1;
@@ -204,8 +215,30 @@ export function updateMobs(delta: number): void {
                 mobCopy.health -= (delta * updateInterval) * 2;
                 if (mobCopy.hurtTimer <= 0) {
                     mobCopy.hurtTimer = 500;
-                    playSound('hurt');
+                    playSound('hurt', mobCopy.pos);
                 }
+            }
+        }
+
+        // Soft crowd separation so mobs spread naturally instead of stacking inside one block
+        if (mobCopy.state === 'chase' || mobCopy.state === 'wander') {
+            let sepX = 0;
+            let sepZ = 0;
+            for (let j = 0; j < mobs.length; j++) {
+                if (j === i) continue;
+                const other = mobs[j];
+                const ox = mobCopy.pos[0] - other.pos[0];
+                const oz = mobCopy.pos[2] - other.pos[2];
+                const dSq = ox * ox + oz * oz;
+                if (dSq > 0.0001 && dSq < 0.85) {
+                    const inv = 1 / Math.sqrt(dSq);
+                    sepX += ox * inv * (1 - dSq);
+                    sepZ += oz * inv * (1 - dSq);
+                }
+            }
+            if (sepX !== 0 || sepZ !== 0) {
+                mobCopy.pos[0] += sepX * delta * 1.4;
+                mobCopy.pos[2] += sepZ * delta * 1.4;
             }
         }
 
@@ -241,7 +274,7 @@ export function updateMobs(delta: number): void {
                 mobCopy.health -= (delta * updateInterval) * dmgRate;
                 if (mobCopy.hurtTimer <= 0) {
                     mobCopy.hurtTimer = 500;
-                    playSound('hurt');
+                    playSound('hurt', mobCopy.pos);
                 }
                 // Slow down in lava
                 if (inLava) {
@@ -258,16 +291,32 @@ export function updateMobs(delta: number): void {
                 mobCopy.target = [...playerPos];
                 mobCopy.state = 'chase';
 
-                // Skeleton ranged behavior
-                if (mobCopy.type === 'skeleton') {
-                    if (dist < 12 && dist > 2 && now - mobCopy.lastAttackTime > 2000) {
-                        s.takeDamage(stats.damage, { source: `Zostałeś zastrzelony przez szkieleta!` });
+                // Skeleton & Pillager ranged behavior
+                if (mobCopy.type === 'skeleton' || mobCopy.type === 'pillager') {
+                    const cooldown = mobCopy.type === 'pillager' ? 1800 : 2000;
+                    const range = mobCopy.type === 'pillager' ? 14 : 12;
+                    if (dist < range && dist > 2 && now - mobCopy.lastAttackTime > cooldown) {
+                        const msg = mobCopy.type === 'pillager'
+                            ? `Zostałeś trafiony bełtem z kuszy Pillagera!`
+                            : `Zostałeś zastrzelony przez szkieleta!`;
+                        s.takeDamage(stats.damage, { source: msg });
                         mobCopy.lastAttackTime = now;
-                        playSound('hurt');
+                        playSound(mobCopy.type === 'pillager' ? 'crossbow' : 'bow', mobCopy.pos);
                     }
                     if (dist < 8) {
                         mobCopy.state = 'flee';
                         mobCopy.target = [mobCopy.pos[0] - dx, mobCopy.pos[1], mobCopy.pos[2] - dz];
+                    }
+                }
+                // Witch potion-throwing & self-heal behavior
+                if (mobCopy.type === 'witch') {
+                    if (mobCopy.health < mobCopy.maxHealth * 0.5 && Math.random() < 0.02) {
+                        mobCopy.health = Math.min(mobCopy.maxHealth, mobCopy.health + 4);
+                        changed = true;
+                    } else if (dist < 10 && now - mobCopy.lastAttackTime > 2600) {
+                        s.takeDamage(stats.damage, { source: `Wiedźma rzuciła w Ciebie miksturą!` });
+                        mobCopy.lastAttackTime = now;
+                        playSound('witch_laugh', mobCopy.pos);
                     }
                 }
             } else {
@@ -309,8 +358,61 @@ export function updateMobs(delta: number): void {
                 playSound('hurt');
             }
         } else {
+            // Iron Golem protector AI: actively seeks & attacks nearby hostile mobs
+            if (mobCopy.type === 'iron_golem') {
+                let nearestHostile: Mob | null = null;
+                let nearestDistSq = 14 * 14;
+                for (let j = 0; j < mobs.length; j++) {
+                    if (j === i) continue;
+                    const other: Mob = mobs[j];
+                    if (!MOB_STATS[other.type]?.hostile) continue;
+                    const hdx = other.pos[0] - mobCopy.pos[0];
+                    const hdz = other.pos[2] - mobCopy.pos[2];
+                    const dSq = hdx * hdx + hdz * hdz;
+                    if (dSq < nearestDistSq) {
+                        nearestDistSq = dSq;
+                        nearestHostile = other;
+                    }
+                }
+                if (nearestHostile) {
+                    mobCopy.target = [...nearestHostile.pos];
+                    mobCopy.state = 'chase';
+                    if (nearestDistSq < 2.6 * 2.6 && now - mobCopy.lastAttackTime > 1100) {
+                        mobCopy.lastAttackTime = now;
+                        mobCopy.state = 'attack';
+                        nearestHostile.health -= stats.damage;
+                        nearestHostile.hurtTimer = 250;
+                        nearestHostile.knockback = [
+                            (nearestHostile.pos[0] - mobCopy.pos[0]) * 3,
+                            7.5,
+                            (nearestHostile.pos[2] - mobCopy.pos[2]) * 3,
+                        ];
+                        playSound('golem_hit', mobCopy.pos);
+                        changed = true;
+                    }
+                }
+            }
+            // Villager AI: flee from nearby hostile mobs + occasional authentic murmur
+            if (mobCopy.type === 'villager') {
+                if (dist < 10 && Math.random() < 0.004 * updateInterval) {
+                    playSound('villager_hmm', mobCopy.pos);
+                }
+                for (let j = 0; j < mobs.length; j++) {
+                    if (j === i) continue;
+                    const other: Mob = mobs[j];
+                    if (!MOB_STATS[other.type]?.hostile) continue;
+                    const hdx = mobCopy.pos[0] - other.pos[0];
+                    const hdz = mobCopy.pos[2] - other.pos[2];
+                    if (hdx * hdx + hdz * hdz < 10 * 10) {
+                        mobCopy.state = 'flee';
+                        mobCopy.target = [mobCopy.pos[0] + hdx, mobCopy.pos[1], mobCopy.pos[2] + hdz];
+                        break;
+                    }
+                }
+            }
+
             // Passive/Neutral AI
-            if (mobCopy.type === 'wolf' && mobCopy.hurtTimer > 0) {
+            if ((mobCopy.type === 'wolf' || mobCopy.type === 'polar_bear') && mobCopy.hurtTimer > 0) {
                 mobCopy.target = [...playerPos];
                 mobCopy.state = 'chase';
                 if (dist < ATTACK_RANGE && now - mobCopy.lastAttackTime > ATTACK_COOLDOWN) {
@@ -656,23 +758,30 @@ function trySpawnMob(playerPos: [number, number, number], dayTime: number): Mob 
         type = 'blaze';
     } else if (isNight) {
         const rNight = Math.random();
-        if (rNight < 0.3) type = 'zombie';
-        else if (rNight < 0.5) type = 'skeleton';
-        else if (rNight < 0.65) type = 'creeper';
-        else if (rNight < 0.8) type = 'spider';
-        else if (rNight < 0.9) type = 'wolf';
+        if (rNight < 0.24) type = 'zombie';
+        else if (rNight < 0.42) type = 'skeleton';
+        else if (rNight < 0.56) type = 'creeper';
+        else if (rNight < 0.70) type = 'spider';
+        else if (rNight < 0.80) type = 'pillager';
+        else if (rNight < 0.88) type = 'witch';
+        else if (rNight < 0.94) type = 'wolf';
         else type = 'enderman';
     } else {
-        // Day spawning - ANIMALS ONLY
-        // Requirement: Must spawn on Grass
-        if (groundBlock !== BlockType.GRASS) return null;
-
-        const rDay = Math.random();
-        if (rDay < 0.25) type = 'pig';
-        else if (rDay < 0.50) type = 'cow';
-        else if (rDay < 0.70) type = 'sheep';
-        else if (rDay < 0.85) type = 'chicken';
-        else type = 'wolf';
+        // Day spawning: Polar Bear on snow, passive mobs + village NPCs on grass
+        if (groundBlock === BlockType.SNOW) {
+            type = 'polar_bear';
+        } else if (groundBlock !== BlockType.GRASS) {
+            return null;
+        } else {
+            const rDay = Math.random();
+            if (rDay < 0.22) type = 'pig';
+            else if (rDay < 0.44) type = 'cow';
+            else if (rDay < 0.62) type = 'sheep';
+            else if (rDay < 0.76) type = 'chicken';
+            else if (rDay < 0.88) type = 'wolf';
+            else if (rDay < 0.96) type = 'villager';
+            else type = 'iron_golem';
+        }
     }
 
     return spawnMob(type, x, y + 1, z);

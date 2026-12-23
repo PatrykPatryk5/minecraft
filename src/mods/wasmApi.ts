@@ -9,7 +9,11 @@ export function validateModWasmModule(module: WebAssembly.Module, apiVersion: Mo
     }
 
     const exports = WebAssembly.Module.exports(module);
-    const requiredFunctions = apiVersion >= 4
+    const requiredFunctions = apiVersion >= 6
+        ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override', 'tree_density_offset', 'cave_density_offset', 'flora_density_offset']
+        : apiVersion >= 5
+        ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override', 'tree_density_offset', 'cave_density_offset']
+        : apiVersion >= 4
         ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override', 'tree_density_offset']
         : apiVersion >= 3
         ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override']
@@ -76,6 +80,24 @@ export function validateModWasmInstance(instance: WebAssembly.Instance, apiVersi
             const densitySample = treeDensityOffset(0, 0, 0);
             if (!Number.isInteger(densitySample) || densitySample < -25 || densitySample > 25) {
                 throw new Error('tree_density_offset musi zwracać liczbę całkowitą z zakresu -25–25.');
+            }
+        }
+
+        if (apiVersion >= 5) {
+            const caveDensityOffset = instance.exports.cave_density_offset;
+            if (typeof caveDensityOffset !== 'function') throw new Error('Brakuje wymaganej funkcji cave_density_offset.');
+            const caveSample = caveDensityOffset(0, 24, 0);
+            if (!Number.isInteger(caveSample) || caveSample < -25 || caveSample > 25) {
+                throw new Error('cave_density_offset musi zwracać liczbę całkowitą z zakresu -25–25.');
+            }
+        }
+
+        if (apiVersion >= 6) {
+            const floraDensityOffset = instance.exports.flora_density_offset;
+            if (typeof floraDensityOffset !== 'function') throw new Error('Brakuje wymaganej funkcji flora_density_offset.');
+            const floraSample = floraDensityOffset(0, 0, 0);
+            if (!Number.isInteger(floraSample) || floraSample < -25 || floraSample > 25) {
+                throw new Error('flora_density_offset musi zwracać liczbę całkowitą z zakresu -25–25.');
             }
         }
     }

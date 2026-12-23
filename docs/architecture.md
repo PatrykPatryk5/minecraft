@@ -1,0 +1,127 @@
+# Architektura techniczna — Minecraft R3F v4.0.0
+
+Ten dokument opisuje główne podsystemy silnika, wielowątkowe generowanie terenu, kernel WASM v5, priorytetyzację FOV, system LOD oraz warstwę zapisu.
+
+---
+
+## Przepływ danych (wysoki poziom)
+
+```
+Main Thread (React 19 + R3F + Zustand + Rapier)
+  ├─ assetPreparation.ts ── równoległy warmup WASM + atlas tekstur + prekompilacja TSL
+  ├─ engineScheduler.ts  ── kolejki high/normal/low z budżetem klatki (1.5 ms) i requestIdleCallback
+  ├─ World.tsx           ── sektor widzenia FOV (78°), priorytetyzacja chunków, limit 2–64
+  ├─ Chunk.tsx           ── mesh tylko gdy inView lub hasPhysics, shadow culling, retry
+  └─ workerPool.ts       ── dynamiczna pula workerów (do 12 wątków)
+        └─ generation.worker.ts
+              ├─ terrainKernel.wasm (AssemblyScript v5)
+              ├─ mody WASM (API v1–v6)
+              ├─ MeshBuilder (typed-array + zero-copy subarray())
+              └─ storage.worker.ts (IndexedDB)
+```
+
+---
+
+## Dane voxeli i pamięć
+
+- Każdy chunk ma wymiary **`16×256×16`** (`65 536` bloków) i jest przechowywany jako płaska tablica `Uint16Array`.
+- Indeksowanie bitowe: `index = x | (z << 4) | (y << 8)` (O(1), bez alokacji obiektów).
+- W `gameStore.ts`:
+  - `MAX_RENDER_DISTANCE = 64`.
+  - `generatedChunks` jest mutowane in-place dla ograniczenia presji na Garbage Collector.
+  - `setChunkData` zapisuje chunk do IndexedDB tylko gdy `persist === true` lub chunk zawiera zmiany gracza (`chunkOverrides`).
+
+---
+
+## Kernel WASM v5 (`terrainKernel.wasm`)
+
+Źródło: [`wasm/terrainKernel.ts`](../wasm/terrainKernel.ts) · Wrapper TS: [`src/core/terrainKernel.ts`](../src/core/terrainKernel.ts)  
+Kompilacja: `npm run build:wasm` (`asc wasm/terrainKernel.ts --outFile terrainKernel.wasm --optimize --noAssert --runtime stub`).
+
+### Najważniejsze eksporty kernela v5
+- `kernelVersion() -> 5`
+- `hash2D`, `valueNoise3D`
+- `isCaveKernel`, `isBedrockKernel`, `getOreKernel`, `shouldPlaceTree`
+- `computeHeightBatch` — batchowe obliczanie wysokości kolumn chunka
+- `fillChunkSubsurface` — jaskinie, bedrock, lawa oraz 9 rodzajów rud w jednym wywołaniu natywnym
+- `fillChunkSurfaceAndWater` — powierzchnia, piaskowiec pustynny i woda do poziomu morza
+- `computeMaxChunkHeight` — szybkie skanowanie najwyższego bloku od góry
+- `scanLightSourcesInChunk` + `lightIndexBufPtr` — wykrywanie pochodni, latarni, lawy, glowstone itp.
+
+Wszystkie 24 stałe ID bloków w `wasm/terrainKernel.ts` są zsynchronizowane z [`src/core/blockTypes.ts`](../src/core/blockTypes.ts). Status kernela jest dostępny w oknie debugowania F3 (`Kernel: WASM v5 active`).
+
+---
+
+## Wielowątkowy pool workerów (`workerPool.ts`)
+
+Plik: [`src/core/workerPool.ts`](../src/core/workerPool.ts) · Worker: [`src/core/generation.worker.ts`](../src/core/generation.worker.ts)
+
+- **Dynamiczny budżet wątków**: `getWorkerBudget()` dopasowuje liczbę workerów do rdzeni CPU (maksymalnie `12`).
+- **Kolejkowanie z priorytetem (`QueuedTask`)**: zadania są sortowane według odległości od gracza i kierunku patrzenia (`updatePriorities()`).
+- **Preferencja meshowania**: `MAX_CONSECUTIVE_MESHES = 3`, aby nowe chunki przed graczem szybko pojawiały się na ekranie zamiast blokować kolejkę samą generacją danych.
+- **Anulowanie nieaktualnych zadań (`cancelStale()`)**: działa zarówno dla zadań `gen`, jak i `mesh`, gdy gracz obróci kamerę lub oddali się od chunka.
+- **Zero-copy transfer**: `MeshBuilder` w workerze buduje bufory na prealokowanych tablicach typowanych i transferuje `subarray()` bez kopiowania przy zajętości ≥ 50%.
+
+---
+
+## Streaming FOV i system LOD (`World.tsx` / `Chunk.tsx`)
+
+Pliki: [`src/world/World.tsx`](../src/world/World.tsx), [`src/world/Chunk.tsx`](../src/world/Chunk.tsx)
+
+- **Pozytywna priorytetyzacja FOV**: chunki w sektorze patrzenia kamery (`78°`) mają najwyższy priorytet.
+- **Bezpieczne zwalnianie pamięci**: synchroniczne usuwanie chunków tylko poza `renderDistance + UNLOAD_BUFFER`.
+- **Commit wyników co `50 ms`**, dzięki czemu worker pool nie wywołuje lawiny re-renderów Reacta.
+- **Warstwowe LOD (`lod >= 2`)**: heightmapa dominującej powierzchni z warstwą wierzchnią (1 blok), podpowierzchniową (ziemia/piaskowiec) i kamieniem — bez rozmytych czy pustych klifów.
+- **Culling podziemi i spodu świata**:
+  - dla `lod === 1`: `minMeshY = 48` (nie meshujemy głębokich, niewidocznych warstw pod graczem),
+  - pomijanie dolnej ściany bedrocka (`dy < 0 && y === 0`),
+  - `getNeighborH()` ignoruje liście (`LEAVES`),
+  - `lod >= 2` nie subskrybuje aktualizacji sąsiadów.
+- **Cienie i obiekty dynamiczne**: `castsShadow` oraz `AnimatedChest` aktywne tylko gdy `inView && (hasPhysics || castsShadow)` (`distanceSq <= 9`).
+
+---
+
+## Asynchroniczny harmonogram (`engineScheduler.ts`)
+
+Plik: [`src/core/engineScheduler.ts`](../src/core/engineScheduler.ts)
+
+- Kolejki priorytetów: `high`, `normal`, `low`.
+- Deduplikacja zadań po identyfikatorze (`id`).
+- Wykonywanie przez `requestIdleCallback` (domyślny budżet `DEFAULT_FRAME_BUDGET_MS = 4.0` ms, z fallbackiem `setTimeout`) oraz opcjonalny `flushEngineTasks(budgetMs = 2.0)` ms.
+- Wykorzystywany m.in. przez `reprioritizeForView` w `World.tsx` oraz skanowanie stołów zaklęć w `EnchantingTables.tsx`.
+- Status diagnostyczny widoczny w F3 (`Async: ...`) oraz w `globalThis.__minecraftSchedulerStatus`.
+
+---
+
+## Zapis świata i seedowanie
+
+Pliki: [`src/core/storage.ts`](../src/core/storage.ts), [`src/core/storage.worker.ts`](../src/core/storage.worker.ts), [`src/ui/MainMenu.tsx`](../src/ui/MainMenu.tsx)
+
+- IndexedDB przechowuje chunki ze zmianami gracza oraz stan świata.
+- `PlayerSaveState` zawiera także `worldName`.
+- Przy tworzeniu **Nowego Świata** (`startGame()`):
+  - czyszczone są poprzednie dane IndexedDB (`clearAllChunks()`) i `localStorage` (`clearPlayerState()`),
+  - resetowane są cache w `World.tsx` (`lastSeedRef`, `savedKeysCacheRef`),
+  - losowanie seeda używa `crypto.getRandomValues` oraz 32-bitowego hasha FNV-1a (`hashSeed`).
+
+---
+
+## Przygotowanie zasobów i prekompilacja (`assetPreparation.ts`)
+
+Plik: [`src/core/assetPreparation.ts`](../src/core/assetPreparation.ts)
+
+Przed wejściem do świata uruchamiane są równolegle:
+1. Kompilacja i walidacja aktywnych modów WASM w izolowanych workerach.
+2. Inicjalizacja kernela `terrainKernel.wasm` v5.
+3. Budowa proceduralnego atlasu tekstur i nałożenie tekstur z modów.
+4. Prekompilacja wariantów shaderów TSL (bloki stałe, flora, ciecze, encje, światła punktowe) w `GameCanvas.tsx`.
+
+---
+
+## Diagnostyka w oknie F3 i w konsoli
+
+- `globalThis.__minecraftWasmStatus` — stan kernela WASM (`WASM v5 active`).
+- `globalThis.__minecraftRayTracingStatus` — stan path tracera (`WebGPU RT (N spp)`, `Standby`, `Enhanced PBR`).
+- `globalThis.__minecraftSchedulerStatus` — kolejka i czas wykonywania `engineScheduler`.
+
+Zobacz także: [`docs/graphics-and-audio.md`](./graphics-and-audio.md), [`docs/multiplayer-and-deployment.md`](./multiplayer-and-deployment.md).

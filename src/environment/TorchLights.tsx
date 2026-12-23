@@ -1,12 +1,23 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import useGameStore, { chunkKey } from '../store/gameStore';
 import { BlockType } from '../core/blockTypes';
+import { emitSmoke } from '../core/particles';
 import * as THREE from 'three';
 
-const MAX_LIGHTS = 16; // Limit PointLights for performance
-const SCAN_RADIUS = 3; // Increased to see lights further away
-const SCAN_INTERVAL_MS = 1000; // Scan once per second
+const SCAN_RADIUS = 3;
+const SCAN_INTERVAL_MS = 1000;
+
+function getMaxLights(graphics: string): number {
+    switch (graphics) {
+        case 'potato': return 0;
+        case 'fast': return 2;
+        case 'fancy': return 4;
+        case 'fabulous': return 8;
+        case 'extreme': return 12;
+        default: return 4;
+    }
+}
 
 interface LightSource {
     x: number;
@@ -19,11 +30,14 @@ interface LightSource {
 }
 
 const TorchLights: React.FC = () => {
+    const graphics = useGameStore((s) => s.settings.graphics);
+    const maxLights = getMaxLights(graphics);
     const [lights, setLights] = useState<LightSource[]>([]);
     const lastScanTime = useRef(0);
     const cameraPos = useRef(new THREE.Vector3());
 
     useFrame((state) => {
+        if (maxLights === 0) return;
         state.camera.getWorldPosition(cameraPos.current);
 
         const now = performance.now();
@@ -44,7 +58,6 @@ const TorchLights: React.FC = () => {
 
         const foundLights: LightSource[] = [];
 
-        // Use the store's tracked light sources for extreme efficiency
         for (let dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
             for (let dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
                 const cx = pcx + dx;
@@ -58,7 +71,6 @@ const TorchLights: React.FC = () => {
                 for (const idx of lightIndices) {
                     const block = chunk[idx];
 
-                    // Recover coordinates from index
                     const y = idx >> 8;
                     const lz = (idx >> 4) & 0x0F;
                     const lx = idx & 0x0F;
@@ -67,7 +79,6 @@ const TorchLights: React.FC = () => {
                     const wz = cz * 16 + lz;
                     const distSq = (wx - px) ** 2 + (y - py) ** 2 + (wz - pz) ** 2;
 
-                    // Skip lights that are too far
                     if (distSq > (SCAN_RADIUS * 16) ** 2) continue;
 
                     const isRedstoneTorch = block === BlockType.REDSTONE_TORCH;
@@ -84,18 +95,16 @@ const TorchLights: React.FC = () => {
                         intensity: isRedstoneTorch ? 0.8 : isRedstoneLamp ? 1.6 :
                             (block === BlockType.TORCH || block === BlockType.LANTERN || block === BlockType.GLOWSTONE || isLava || isCampfire) ? 1.8 : 1.2,
                         distSq,
-                        isCampfire
+                        isCampfire,
                     });
                 }
             }
         }
 
-        // Sort by distance and take the closest M
         foundLights.sort((a, b) => a.distSq - b.distSq);
-        const topLights = foundLights.slice(0, MAX_LIGHTS);
+        const topLights = foundLights.slice(0, maxLights);
 
-        // Update state if changed
-        setLights(prev => {
+        setLights((prev) => {
             if (prev.length !== topLights.length) return topLights;
             for (let i = 0; i < prev.length; i++) {
                 if (prev[i].x !== topLights[i].x || prev[i].y !== topLights[i].y || prev[i].z !== topLights[i].z ||
@@ -108,18 +117,14 @@ const TorchLights: React.FC = () => {
         });
     };
 
+    if (maxLights === 0) return null;
+
     return (
         <group>
             {lights.map((l, i) => {
-                // Generate pseudo-random offset based on position to desync flicker
                 const offset = (l.x * 12.5 + l.y * 3.1 + l.z * 7.8) % 100;
-                return (
-                    <FlickeringLight
-                        key={`${l.x},${l.y},${l.z}`}
-                        l={l}
-                        offset={offset}
-                    />
-                );
+                // Stable slot key prevents shader recompiles when the nearest light changes.
+                return <FlickeringLight key={i} l={l} offset={offset} />;
             })}
         </group>
     );
@@ -136,14 +141,11 @@ const FlickeringLight: React.FC<FlickeringLightProps> = ({ l, offset }) => {
     useFrame((state, delta) => {
         if (!lightRef.current) return;
         const t = state.clock.elapsedTime * 4 + offset;
-        // Subtle, chaotic flicker using sine wave combination
         const flicker = Math.sin(t) * 0.05 + Math.sin(t * 2.3) * 0.03 + Math.sin(t * 4.1) * 0.02;
         lightRef.current.intensity = Math.max(0.1, (l.intensity * 1.2) + flicker);
 
         if (l.isCampfire && Math.random() < delta * 15) {
-            import('../core/particles').then(({ emitSmoke }) => {
-                emitSmoke(l.x, l.y, l.z, 1);
-            });
+            emitSmoke(l.x, l.y, l.z, 1);
         }
     });
 

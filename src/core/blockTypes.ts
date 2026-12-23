@@ -380,6 +380,12 @@ export enum BlockType {
     MUTTON_COOKED = 817,
     SPIDER_EYE = 818,
     EGG = 819,
+    PACKED_MUD = 821,
+    COARSE_DIRT = 823,
+    ROOTED_DIRT = 824,
+    POLISHED_TUFF = 825,
+    TUFF_BRICKS = 826,
+    CHISELED_TUFF = 827,
 }
 
 // ─── Block Data Interface ────────────────────────────────
@@ -715,8 +721,8 @@ export const BLOCK_DATA: Record<number, BlockInfo> = {
     [BlockType.CHAIN]: { name: 'Łańcuch', color: '#444444', transparent: true, solid: false, breakTime: 0.1, tool: 'pickaxe' },
 
     // ─── New Wood & Mud ───────────────────────────────
-    [BlockType.MUD]: { name: 'Błoto', color: '#3d342d', transparent: false, solid: true, breakTime: 0.5, tool: 'shovel' },
-    [BlockType.MUD_BRICKS]: { name: 'Cegły Błotne', color: '#4d453d', transparent: false, solid: true, breakTime: 0.8, tool: 'pickaxe' },
+    [BlockType.MUD]: { name: 'Błoto', color: '#55483e', top: '#645348', transparent: false, solid: true, breakTime: 0.5, tool: 'shovel' },
+    [BlockType.MUD_BRICKS]: { name: 'Cegły Błotne', color: '#89674f', transparent: false, solid: true, breakTime: 1.5, tool: 'pickaxe' },
     [BlockType.CHERRY_LOG]: { name: 'Wiśniowy Pień', color: '#4d3b3b', top: '#ee99aa', bottom: '#ee99aa', transparent: false, solid: true, breakTime: 2.0, tool: 'axe' },
     [BlockType.CHERRY_PLANKS]: { name: 'Wiśniowe Deski', color: '#eab0be', transparent: false, solid: true, breakTime: 2.0, tool: 'axe' },
     [BlockType.CHERRY_LEAVES]: { name: 'Liście Wiśni', color: '#ee99aa', transparent: true, solid: true, breakTime: 0.2 },
@@ -793,7 +799,46 @@ export const BLOCK_DATA: Record<number, BlockInfo> = {
     [BlockType.DRAGON_BREATH]: { name: 'Smoczy Oddech', color: '#ff33ff', transparent: true, solid: false, breakTime: 0, isItem: true },
     [BlockType.TOTEM_OF_UNDYING]: { name: 'Totem Nieśmiertelności', color: '#ffff55', transparent: true, solid: false, breakTime: 0, isItem: true, stackSize: 1 },
     [BlockType.COPPER_GRATE]: { name: 'Miedziana Krata', color: '#b86d52', transparent: false, solid: true, breakTime: 3.0, tool: 'pickaxe' },
+    [BlockType.PACKED_MUD]: { name: 'Ubite Błoto', color: '#86654f', transparent: false, solid: true, breakTime: 0.8, tool: 'shovel' },
+    [BlockType.COARSE_DIRT]: { name: 'Gruboziarnista Ziemia', color: '#765638', transparent: false, solid: true, breakTime: 0.6, tool: 'shovel' },
+    [BlockType.ROOTED_DIRT]: { name: 'Zakorzeniona Ziemia', color: '#76583d', transparent: false, solid: true, breakTime: 0.6, tool: 'shovel' },
+    [BlockType.POLISHED_TUFF]: { name: 'Polerowany Tuf', color: '#777875', transparent: false, solid: true, breakTime: 1.5, tool: 'pickaxe' },
+    [BlockType.TUFF_BRICKS]: { name: 'Tufowe Cegły', color: '#6f706d', transparent: false, solid: true, breakTime: 1.5, tool: 'pickaxe' },
+    [BlockType.CHISELED_TUFF]: { name: 'Rzeźbiony Tuf', color: '#6d6e6b', transparent: false, solid: true, breakTime: 1.5, tool: 'pickaxe' },
 };
+
+const BUILTIN_BLOCK_IDS = new Set(Object.keys(BLOCK_DATA).map(Number));
+let modBlockIds = new Set<number>();
+
+export function setModBlockDefinitions(definitions: readonly {
+    blockId: number;
+    name: string;
+    color: string;
+    top?: string;
+    bottom?: string;
+    transparent: boolean;
+    breakTime: number;
+    tool: NonNullable<BlockInfo['tool']>;
+}[]): void {
+    modBlockIds = new Set(definitions.map((block) => block.blockId));
+    for (const id of Object.keys(BLOCK_DATA).map(Number)) {
+        if (!BUILTIN_BLOCK_IDS.has(id)) delete BLOCK_DATA[id];
+    }
+    for (const block of definitions) {
+        BLOCK_DATA[block.blockId] = {
+            name: block.name,
+            color: block.color,
+            ...(block.top ? { top: block.top } : {}),
+            ...(block.bottom ? { bottom: block.bottom } : {}),
+            transparent: block.transparent,
+            solid: true,
+            breakTime: block.breakTime,
+            tool: block.tool,
+        };
+    }
+    PLACEABLE_BLOCKS = getPlaceableBlockIds();
+    ALL_ITEMS = getAllItemIds();
+}
 
 /** Get block info safely */
 export function getBlockInfo(type: number): BlockInfo | null {
@@ -801,12 +846,17 @@ export function getBlockInfo(type: number): BlockInfo | null {
 }
 
 /** All placeable block IDs (for inventory/creative) */
-export const PLACEABLE_BLOCKS: number[] = Object.keys(BLOCK_DATA)
-    .map(Number)
-    .filter((id) => {
-        const d = BLOCK_DATA[id];
-        return d && !d.isItem && id !== BlockType.WATER && id !== BlockType.LAVA && id !== BlockType.BEDROCK && id !== BlockType.FURNACE_ON && id !== BlockType.BED_HEAD;
-    });
+function getPlaceableBlockIds(): number[] {
+    return Object.keys(BLOCK_DATA)
+        .map(Number)
+        .filter((id) => {
+            const d = BLOCK_DATA[id];
+            return d && !d.isItem && id !== BlockType.WATER && id !== BlockType.LAVA &&
+                id !== BlockType.BEDROCK && id !== BlockType.FURNACE_ON && id !== BlockType.BED_HEAD;
+        });
+}
+
+export let PLACEABLE_BLOCKS: number[] = getPlaceableBlockIds();
 
 /** All item IDs (tools etc.) */
 export const ITEM_BLOCKS: number[] = Object.keys(BLOCK_DATA)
@@ -814,9 +864,13 @@ export const ITEM_BLOCKS: number[] = Object.keys(BLOCK_DATA)
     .filter((id) => BLOCK_DATA[id]?.isItem);
 
 /** All items (blocks + items) for creative */
-export const ALL_ITEMS: number[] = Object.keys(BLOCK_DATA)
-    .map(Number)
-    .filter((id) => id !== BlockType.AIR && id !== BlockType.WATER && id !== BlockType.BEDROCK && id !== BlockType.FURNACE_ON);
+function getAllItemIds(): number[] {
+    return Object.keys(BLOCK_DATA)
+        .map(Number)
+        .filter((id) => id !== BlockType.AIR && id !== BlockType.WATER && id !== BlockType.BEDROCK && id !== BlockType.FURNACE_ON);
+}
+
+export let ALL_ITEMS: number[] = getAllItemIds();
 
 /** Default hotbar (creative mode) */
 export const DEFAULT_HOTBAR: number[] = [
@@ -844,6 +898,7 @@ export function setModBlockDropOverrides(overrides: { blockId: number; itemId: n
 export function getBlockDrop(type: number): number {
     const modOverride = modBlockDropOverrides.get(type);
     if (modOverride !== undefined) return modOverride;
+    if (modBlockIds.has(type)) return type;
 
     switch (type) {
         case BlockType.STONE: return BlockType.COBBLE;

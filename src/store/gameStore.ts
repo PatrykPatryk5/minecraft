@@ -34,8 +34,9 @@ export const LIGHT_SOURCE_IDS = new Set([
 
 // ─── Types ───────────────────────────────────────────────
 export type GameMode = 'survival' | 'creative' | 'spectator';
-export type GameScreen = 'mainMenu' | 'worldCreate' | 'settings' | 'mods' | 'keybinds' | 'multiplayer' | 'playing' | 'paused' | 'credits';
+export type GameScreen = 'mainMenu' | 'worldCreate' | 'settings' | 'mods' | 'keybinds' | 'multiplayer' | 'preparing' | 'playing' | 'paused' | 'credits';
 export type Dimension = 'overworld' | 'nether' | 'end';
+export const MAX_RENDER_DISTANCE = 64;
 
 // ── GameState Interface ───────────────────────────────────
 /** Which overlay is open (only one at a time) */
@@ -71,7 +72,7 @@ export interface GameSettings {
     sensitivity: number;
     soundVolume: number;
     musicVolume: number;
-    graphics: 'fast' | 'fancy' | 'fabulous' | 'potato';
+    graphics: 'fast' | 'fancy' | 'fabulous' | 'extreme' | 'potato';
     showFps: boolean;
     viewBobbing: boolean;
     difficulty: Difficulty;
@@ -163,6 +164,9 @@ export interface GameState {
     // ── Screen / Menu ─────────────────────────────────────
     screen: GameScreen;
     setScreen: (s: GameScreen) => void;
+    preparationProgress: number;
+    preparationStatus: string;
+    setPreparation: (progress: number, status: string) => void;
 
     // ── Overlay Management (prevents ESC conflicts) ───────
     activeOverlay: ActiveOverlay;
@@ -182,6 +186,7 @@ export interface GameState {
     generatedChunks: Set<string>;
     worldSeed: number;
     worldName: string;
+    setWorldName: (name: string) => void;
 
     arrows: Record<string, ArrowEntity>;
     addArrow: (pos: [number, number, number], velocity: [number, number, number]) => void;
@@ -200,7 +205,7 @@ export interface GameState {
     addPearl: (pos: [number, number, number], velocity: [number, number, number]) => void;
     removePearl: (id: string) => void;
 
-    setChunkData: (cx: number, cz: number, dimension: string, data: Uint16Array) => void;
+    setChunkData: (cx: number, cz: number, dimension: string, data: Uint16Array, persist?: boolean) => void;
     getBlock: (x: number, y: number, z: number) => number;
     addBlock: (x: number, y: number, z: number, typeId: number, fromNetwork?: boolean) => void;
     addBlocks: (blocks: { x: number, y: number, z: number, typeId: number }[], fromNetwork?: boolean, skipRedstone?: boolean) => void;
@@ -529,6 +534,9 @@ const useGameStore = create<GameState>((set, get) => ({
     // ── Screen ────────────────────────────────────────────
     screen: 'mainMenu' as GameScreen,
     setScreen: (s) => set({ screen: s }),
+    preparationProgress: 0,
+    preparationStatus: '',
+    setPreparation: (progress, status) => set({ preparationProgress: Math.max(0, Math.min(100, progress)), preparationStatus: status }),
 
     // ── Overlay ───────────────────────────────────────────
     activeOverlay: 'none' as ActiveOverlay,
@@ -551,8 +559,9 @@ const useGameStore = create<GameState>((set, get) => ({
     generatedChunks: new Set(),
     worldSeed: Math.floor(Math.random() * 999999),
     worldName: 'Nowy Świat',
+    setWorldName: (name) => set({ worldName: name.trim() || 'Nowy Świat' }),
 
-    setChunkData: (cx, cz, dimension, data) => {
+    setChunkData: (cx, cz, dimension, data, persist = false) => {
         if (dimension !== get().dimension) return;
         const key = chunkKey(cx, cz);
 
@@ -590,7 +599,11 @@ const useGameStore = create<GameState>((set, get) => ({
             }
         }
 
-        saveChunk(`${dimension}:${cx},${cz}`, finalData);
+        // Only persist chunks that were actually modified (avoid re-writing freshly
+        // generated deterministic terrain or chunks just loaded from IndexedDB).
+        if (persist || chunkOverrides) {
+            saveChunk(`${dimension}:${cx},${cz}`, finalData);
+        }
 
         set((s) => {
             const versions = { ...s.chunkVersions };
@@ -619,11 +632,9 @@ const useGameStore = create<GameState>((set, get) => ({
             if (s.chunks[nPz] && faceChanged(false, 15)) bump(nPz);
             if (s.chunks[nNz] && faceChanged(false, 0)) bump(nNz);
 
-            let newGen = s.generatedChunks;
-            if (!s.generatedChunks.has(key)) {
-                newGen = new Set(s.generatedChunks);
-                newGen.add(key);
-            }
+            // Mutate generatedChunks in-place (no React component subscribes to its
+            // reference) to avoid copying a multi-thousand-entry Set per chunk arrival.
+            s.generatedChunks.add(key);
 
             let networkBlockOverrides = s.networkBlockOverrides;
             if (chunkOverrides) {
@@ -635,7 +646,6 @@ const useGameStore = create<GameState>((set, get) => ({
                 chunks: { ...s.chunks, [key]: finalData },
                 lightSources: { ...s.lightSources, [key]: lightIndices },
                 networkBlockOverrides,
-                generatedChunks: newGen,
                 chunkVersions: versions,
             };
         });
@@ -681,7 +691,7 @@ const useGameStore = create<GameState>((set, get) => ({
         get().addBlocks([{ x, y, z, typeId }], fromNetwork);
     },
 
-    addBlocks: (blocks, fromNetwork = false, skipRedstone = false) => {
+    addBlocks: (blocks: { x: number; y: number; z: number; typeId: number }[], fromNetwork = false, skipRedstone = false) => {
         const s = get();
         const affectedChunks = new Map<string, Uint16Array>();
         let networkBlockOverrides = s.networkBlockOverrides;
@@ -816,6 +826,11 @@ const useGameStore = create<GameState>((set, get) => ({
         if (!fromNetwork && s.isMultiplayer) {
             import('../multiplayer/ConnectionManager').then(({ getConnection }) => {
                 for (const b of blocks) getConnection().sendBlockUpdate(b.x, b.y, b.z, b.typeId);
+            });
+            import('../multiplayer/DirectP2P').then(({ getDirectP2P }) => {
+                const direct = getDirectP2P();
+                if (!direct.isActive()) return;
+                for (const b of blocks) direct.sendBlockUpdate(b.x, b.y, b.z, b.typeId);
             });
         }
     },
@@ -1079,14 +1094,20 @@ const useGameStore = create<GameState>((set, get) => ({
         // Broadcast if local multiplayer
         if (!fromNetwork && s.isMultiplayer && blocks.length > 0) {
             const netBatch = blocks.length > 512 ? blocks.slice(0, 512) : blocks;
-            for (const [x, y, z] of netBatch) {
-                if (s.isMultiplayer) {
-                    import('../multiplayer/ConnectionManager').then(({ getConnection }) => {
-                        getConnection().sendBlockUpdate(x, y, z, 0); // 0 for air
-                        getConnection().sendWorldEvent('block_break', x, y, z);
-                    });
+            void import('../multiplayer/ConnectionManager').then(({ getConnection }) => {
+                const connection = getConnection();
+                for (const [x, y, z] of netBatch) {
+                    connection.sendBlockUpdate(x, y, z, BlockType.AIR);
+                    connection.sendWorldEvent('block_break', x, y, z);
                 }
-            }
+            });
+            void import('../multiplayer/DirectP2P').then(({ getDirectP2P }) => {
+                const direct = getDirectP2P();
+                if (!direct.isActive()) return;
+                for (const [x, y, z] of netBatch) {
+                    direct.sendBlockUpdate(x, y, z, BlockType.AIR);
+                }
+            });
         }
     },
 
@@ -1571,6 +1592,9 @@ const useGameStore = create<GameState>((set, get) => ({
         }
         return set((s) => {
             let newSettings = { ...s.settings, ...partial };
+            if (partial.renderDistance !== undefined) {
+                newSettings.renderDistance = Math.max(2, Math.min(MAX_RENDER_DISTANCE, Math.round(partial.renderDistance)));
+            }
 
             // ZIEMNIAK (Potato) Mode presets
             if (partial.graphics === 'potato') {
@@ -1588,9 +1612,10 @@ const useGameStore = create<GameState>((set, get) => ({
         });
     },
     renderDistance: defaultSettings.renderDistance,
-    setRenderDistance: (d) => set((s) => ({
-        renderDistance: d, settings: { ...s.settings, renderDistance: d },
-    })),
+    setRenderDistance: (d) => set((s) => {
+        const renderDistance = Math.max(2, Math.min(MAX_RENDER_DISTANCE, Math.round(d)));
+        return { renderDistance, settings: { ...s.settings, renderDistance } };
+    }),
     fov: defaultSettings.fov,
     setFov: (f) => set((s) => ({
         fov: f, settings: { ...s.settings, fov: f },
@@ -1936,6 +1961,7 @@ const useGameStore = create<GameState>((set, get) => ({
             dayTime: s.dayTime,
             dimension: s.dimension,
             seed: s.worldSeed,
+            worldName: s.worldName,
             doors: s.doors,
             gameMode: s.gameMode
         };
@@ -1995,6 +2021,7 @@ const useGameStore = create<GameState>((set, get) => ({
                 dayTime: Math.min(Math.max(state.dayTime, 0), 1) || 0,
                 dimension: state.dimension,
                 worldSeed: state.seed,
+                worldName: typeof state.worldName === 'string' && state.worldName.trim() ? state.worldName.trim() : 'Zapisany Świat',
                 doors: state.doors || {},
                 gameMode: state.gameMode || 'survival'
             });

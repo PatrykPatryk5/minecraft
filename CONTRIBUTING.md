@@ -8,10 +8,10 @@ Dziękujemy za chęć współpracy! Ten projekt to pełna implementacja Minecraf
 
 Nie kopiujemy Minecrafta 1:1 — budujemy **lepszą wersję**. Nasze cele:
 
-1. **Wydajność ponad wszystko**: 60+ FPS na każdym sprzęcie dzięki greedy meshing, Web Workers i Rapier WASM
-2. **Wierna mechanika**: System craftingu, kopania, walki i fizyki zgodny z oryginałem (Java Edition)
-3. **Rozszerzalność**: Nowe bloki, moby, wymiary i mechaniki wykraczające poza vanilla Minecraft
-4. **Jakość kodu**: Strict TypeScript, React best practices, zero any (tam gdzie to możliwe)
+1. **Wydajność ponad wszystko**: wysoki FPS dzięki greedy meshing, dynamicznej puli Web Workerów (do 12 wątków), kernelowi **AssemblyScript WASM v5**, warstwowemu LOD i harmonogramowi `engineScheduler`
+2. **Wierna mechanika**: system craftingu, kopania, walki, struktur i fizyki zgodny z oryginałem (Java Edition)
+3. **Rozszerzalność**: mody JSON + **WASM API v1–v6** (biomy, bloki, receptury, dropy, tekstury, `audioOverrides`, tłumaczenia)
+4. **Jakość kodu**: Strict TypeScript, React 19, współdzielone geometrie/materiały i unikanie alokacji w pętli klatki
 
 ---
 
@@ -45,11 +45,16 @@ Dodawanie nowych bloków wymaga zmian w **trzech plikach**:
 - Ustawienia w `src/ui/PauseMenu.tsx`
 
 ### 5. Multiplayer i sieć
-- Protokół w `src/multiplayer/protocol.ts`
-- Połączenie PeerJS w `src/multiplayer/ConnectionManager.ts`
-- Serwer relay w `server/server.ts`
+- Protokół binarny w `src/multiplayer/protocol.ts`
+- Połączenie PeerJS/WebRTC w `src/multiplayer/ConnectionManager.ts`
+- Serwer relay w `server/server.js` (protokół: `server/protocol.js`)
 
-### 6. Bug fixy
+### 6. Mody i WASM
+- Definicje i limity w `src/mods/types.ts`, walidacja API w `src/mods/wasmApi.ts`, rejestr w `src/mods/registry.ts`
+- Kernel silnika: `wasm/terrainKernel.ts` kompilowany poleceniem `npm run build:wasm`
+- Dokumentacja: [`docs/modding.md`](./docs/modding.md), szablony w [`docs/examples/`](./docs/examples/)
+
+### 7. Bug fixy
 Obszary wymagające szczególnej uwagi:
 - Fizyka gracza (`Player.tsx` — kolizje, step-climbing, pływanie)
 - Synchronizacja multiplayer (ConnectionManager — delta bloków)
@@ -92,10 +97,11 @@ Obszary wymagające szczególnej uwagi:
 ### Przed wysłaniem PR:
 
 1. ✅ **Fork** repozytorium i utwórz branch z `main`
-2. ✅ **Sprawdź TypeScript**: `npx tsc --noEmit` — musi przejść z **0 błędami**
+2. ✅ **Skompiluj WASM i sprawdź TypeScript**: `npm run build:wasm` oraz `npx tsc --noEmit` — **0 błędów**
 3. ✅ **Przetestuj ręcznie**: `npm run dev` — sprawdź zmiany w Survival i Creative
-4. ✅ **Sprawdź build**: `npm run build` — upewnij się, że produkcyjna wersja się buduje
-5. ✅ **Opisz zmiany**: W opisie PR wyjaśnij **co** zmieniłeś, **dlaczego** i **jak** to przetestowałeś
+4. ✅ **Sprawdź build produkcyjny**: `npm run build` — upewnij się, że `dist/` i `terrainKernel.wasm` budują się bez błędów
+5. ✅ **Zaktualizuj dokumentację**: jeśli zmieniasz API, limity, profile graficzne lub komendy, zaktualizuj odpowiednie pliki w `docs/` i `CHANGELOG.md`
+6. ✅ **Opisz zmiany**: w opisie PR wyjaśnij **co** zmieniłeś, **dlaczego** i **jak** to przetestowałeś
 
 ### Checklist PR:
 
