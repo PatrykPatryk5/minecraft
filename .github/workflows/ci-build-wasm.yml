@@ -1,0 +1,49 @@
+name: Build WASM & Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-wasm-and-app:
+    name: AssemblyScript WASM v6 + TypeScript + Vite
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Compile terrainKernel.wasm (AssemblyScript)
+        run: npm run build:wasm
+
+      - name: Type-check TypeScript
+        run: npx tsc --noEmit
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Upload WASM kernel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: terrainKernel-wasm
+          path: terrainKernel.wasm
+          retention-days: 14
+
+      - name: Upload dist bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: minecraft-r3f-dist
+          path: dist/
+          retention-days: 14

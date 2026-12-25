@@ -2,6 +2,7 @@ import { BLOCK_DATA } from './blockTypes';
 import { getBlockIcon, getAtlasTexture, applyModTextureOverrides } from './textures';
 import { getModTextureAssets, precompileActiveModWasm } from '../mods/registry';
 import { initializeTerrainKernel } from './terrainKernel';
+import { ensureMeshoptReady } from './gpuBufferOptimizer';
 import { createTerrainMaterial } from '../world/terrainMaterial';
 
 type ProgressCallback = (progress: number, statusKey: string) => void;
@@ -24,6 +25,9 @@ export async function prepareGameAssets(onProgress: ProgressCallback): Promise<v
         }),
         initializeTerrainKernel().catch((err) => {
             console.warn('[AssetPrep] WASM terrain kernel warmup failed, will use JS fallback:', err);
+        }),
+        ensureMeshoptReady().catch((err) => {
+            console.warn('[AssetPrep] MeshoptSimplifier warmup skipped:', err);
         }),
     ]);
 

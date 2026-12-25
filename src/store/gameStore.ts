@@ -74,6 +74,9 @@ export interface GameSettings {
     musicVolume: number;
     graphics: 'fast' | 'fancy' | 'fabulous' | 'extreme' | 'potato';
     showFps: boolean;
+    forcePathTracer: boolean;
+    showStatsGl: boolean;
+    rendererBackend: 'auto' | 'webgpu' | 'webgl2';
     viewBobbing: boolean;
     difficulty: Difficulty;
     guiScale: number;
@@ -491,6 +494,9 @@ const defaultSettings: GameSettings = {
     musicVolume: 0.3,
     graphics: 'fancy',
     showFps: false,
+    forcePathTracer: false,
+    showStatsGl: false,
+    rendererBackend: 'auto',
     viewBobbing: true,
     difficulty: 'normal',
     guiScale: 2,

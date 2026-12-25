@@ -8,10 +8,16 @@ Wszystkie istotne zmiany w projekcie **Minecraft R3F** (Made by **MUZYKANT TEAM*
 
 ### ✨ Nowe funkcje
 - **5 ujednoliconych profili graficznych** (`src/core/graphicsProfiles.ts`): `potato`, `fast`, `fancy`, `fabulous` oraz `extreme`.
+- **Dualny backend renderowania (`src/core/rendererMode.ts`)**: wybór `Auto` / `WebGPU (TSL)` / `Natywny WebGL2` w `PauseMenu.tsx` + dedykowany pipeline `WebGL2PostProcessing.tsx` (`@react-three/postprocessing` + `N8AO` + `Bloom` + `AgX`/`ACES`).
+- **`FarChunkBatcher` (`src/world/FarChunkBatch.tsx`)**: wszystkie dalekie chunki stałe (`lod >= 2`) renderowane przez `THREE.BatchedMesh` w **1 draw callu** z `perObjectFrustumCulled`.
+- **Kernel AssemblyScript WASM v6** (`terrainKernel.wasm`, `6.25 kB`, gzip `2.95 kB`): dodano `computeVertexAO`, `computeChunkSolidCount`, `isChunkEmpty`, `computeColumnHeightmap`.
+- **Nowe biblioteki WebGPU/wydajnościowe**: `stats-gl`, `@three.ez/batched-mesh-extensions`, `postprocessing`, `n8ao`, `@react-three/postprocessing`, `meshoptimizer`, `webgpu-utils`, `wgpu-matrix`, `@webgpu/types`.
+- **GitHub Actions CI** (`.github/workflows/ci-build-wasm.yml`): automatyczna kompilacja `terrainKernel.wasm`, `tsc --noEmit`, `vite build` oraz publikacja artefaktów `terrainKernel.wasm` i `dist/`.
+- **Monitor `Stats-GL` i opcja `Wymuś RT`** w `PauseMenu.tsx` oraz wskaźniki `Post` i `Batch` w oknie F3 (`DebugScreen.tsx`).
 - **TSL Post-Processing (`src/effects/TSLPostProcessing.tsx`, `RenderPipeline`)**:
   - `fancy`: `ACES` + subtelny `Bloom`.
-  - `fabulous`: `AgX` (`exposure = 1.20`) + `Bloom` + `GTAO (0.5×)`.
-  - `extreme`: `AgX` (`exposure = 1.26`) + `Bloom` + natywny **WebGPU `SSGI`** (real-time global illumination & color bleeding, bez błędów WGSL).
+  - `fabulous`: `AgX` (`exposure = 1.05`) + `Bloom` + `GTAO (0.5×)`.
+  - `extreme`: `AgX` (`exposure = 1.08`) + `Bloom` + `GTAO (0.75×, samples = 12)`.
 - **Proceduralne mapy PBR (`src/core/textures.ts`)**: `getAtlasNormalTexture()` i `getAtlasRoughnessTexture()` generowane z gradientu jasności atlasu albedo i podpięte do `terrainMaterial.ts`.
 - **Naprawione i ulepszone Vertex AO** (`src/core/generation.worker.ts` + `src/world/terrainMaterial.ts`): dokładne próbkowanie sąsiadów, krzywa `AO_CURVE = [1.0, 0.74, 0.54, 0.34]`, poprawka granicy świata `0x7FFF` oraz integracja `vertexAO` z `emissiveNode`.
 - **Ulepszenia shaderów BSL**:

@@ -8,6 +8,8 @@ import { CHUNK_SIZE, blockIndex, type ChunkData, MAX_HEIGHT } from '../core/terr
 import { getWorkerPool } from '../core/workerPool';
 import { AnimatedChest } from '../environment/AnimatedChest';
 import { createTerrainMaterial } from './terrainMaterial';
+import { FarChunkBatcher } from './FarChunkBatch';
+import { isGeometryBatchable, simplifyFarChunkGeometry } from '../core/gpuBufferOptimizer';
 
 // ─── Geometry Pool ───────────────────────────────────────
 const geoPool: THREE.BufferGeometry[] = [];
@@ -64,11 +66,12 @@ interface ChunkProps {
     inView?: boolean;
     hasPhysics?: boolean;
     castsShadow?: boolean;
+    farBatcher?: FarChunkBatcher | null;
     onMeshed?: (cx: number, cz: number) => void;
     key?: string;
 }
 
-const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, priority = 0, inView = true, hasPhysics = false, castsShadow = false, onMeshed }) => {
+const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, priority = 0, inView = true, hasPhysics = false, castsShadow = false, farBatcher = null, onMeshed }) => {
     const key = chunkKey(cx, cz);
     const needsNeighborAO = lod <= 1;
     const [version, v_nPx, v_nNx, v_nPz, v_nNz, useShadows] = useGameStore(useShallow((s) => [
@@ -220,6 +223,24 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, priority = 0,
     const solidMaterial = useMemo(() => createTerrainMaterial(getAtlasTexture()), []);
     const waterMaterial = useMemo(() => createTerrainMaterial(getAtlasTexture(), true), []);
 
+    // Collapse far LOD solid chunks (lod >= 2) into the single-draw-call FarChunkBatcher
+    const [batchedOk, setBatchedOk] = React.useState(false);
+    useEffect(() => {
+        if (!farBatcher || lod < 2 || !meshData?.solidGeo || !isGeometryBatchable(meshData.solidGeo)) {
+            farBatcher?.removeChunk(key);
+            setBatchedOk(false);
+            return;
+        }
+        if (lod >= 3) {
+            simplifyFarChunkGeometry(meshData.solidGeo, 0.72, 0.08);
+        }
+        const ok = farBatcher.setChunkGeometry(key, cx, cz, CHUNK_SIZE, meshData.solidGeo);
+        setBatchedOk(ok);
+        return () => {
+            farBatcher.removeChunk(key);
+        };
+    }, [farBatcher, lod, meshData?.solidGeo, key, cx, cz]);
+
     if (!meshData) return null;
 
     const renderSolidMesh = () => (
@@ -232,7 +253,7 @@ const Chunk: React.FC<ChunkProps> = React.memo(({ cx, cz, lod = 0, priority = 0,
 
     return (
         <group position={[cx * CHUNK_SIZE, 0, cz * CHUNK_SIZE]}>
-            {meshData.solidGeo && (
+            {meshData.solidGeo && !batchedOk && (
                 hasPhysics ? (
                     <RigidBody key={meshData.physicsKey} type="fixed" colliders="trimesh">
                         {renderSolidMesh()}

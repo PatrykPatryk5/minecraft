@@ -95,8 +95,8 @@
 | `potato` | Off | Off | `1×` | `900` | Off |
 | `fast` | Podstawowe | On | `2×` | Niskie | Off |
 | `fancy` | `2048²` | On | `4×` | `3800` | `ACES` + `Bloom` |
-| `fabulous` | `2048²` | 3 warstwy | `8×` | `6500` | `AgX` + `Bloom` + `GTAO (0.5×)` |
-| **`extreme`** | **`4096²`** | **3 warstwy** | **`16×`** | **`9000`** | **`AgX` + `Bloom` + Native WebGPU `SSGI`** |
+| `fabulous` | `2048²` | 3 warstwy | `8×` | `6500` | `AgX` + `Bloom` + `GTAO (0.5×)` / `N8AO` |
+| **`extreme`** | **`4096²`** | **3 warstwy** | **`16×`** | **`9000`** | **`AgX` + `Bloom` + `GTAO (0.75×)` / `N8AO (high)`** |
 
 Shadery TSL obejmują 4-oktawowe chmury wolumetryczne z **Fake Sun Scattering** (6 trójkątów łącznie), półprzezroczystą wodę Fresnela na GPU, kontrastowe światło BSL (`#ffe5b8` / `#8db8ff`), proceduralne mapy **normal + roughness**, naprawione **Vertex AO** oraz mgłę zrównaną z horyzontem. Szczegóły w [`docs/graphics-and-audio.md`](./docs/graphics-and-audio.md).
 
@@ -105,7 +105,9 @@ Shadery TSL obejmują 4-oktawowe chmury wolumetryczne z **Fake Sun Scattering** 
 ## 🏗️ Architektura techniczna
 
 - **Multi-Thread Worker Pool** (`workerPool.ts`): do `12` workerów, priorytetyzacja FOV (`78°`), preferencja meshowania (`MAX_CONSECUTIVE_MESHES = 3`), `cancelStale()` dla `gen` i `mesh`.
-- **Kernel WASM v5** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, ~`5.9 kB`): batchowe wysokości, jaskinie, bedrock, lawa, 9 rud, powierzchnia, woda, skan świateł.
+- **Dualny renderer (`rendererMode.ts`)**: `Auto` / `WebGPU (TSL)` / `Natywny WebGL2` (`@react-three/postprocessing` + `N8AO`).
+- **Single-Draw-Call `FarChunkBatcher`** (`src/world/FarChunkBatch.tsx`): dalekie chunki (`lod >= 2`) w jednym **`THREE.BatchedMesh`** z `@three.ez/batched-mesh-extensions` (BVH + radix sort) oraz uproszczeniem `meshoptimizer` dla `lod >= 3`.
+- **Kernel WASM v7** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, `6.45 kB`, CI w `.github/workflows/ci-build-wasm.yml`): batchowe wysokości, jaskinie, bedrock, lawa, 9 rud, powierzchnia, woda, skan świateł, `computeVertexAO`, `computeColumnHeightmap`, `computeChunkChecksum`, `countExposedColumns`.
 - **Zero-copy MeshBuilder**: prealokowane tablice typowane + transfer `subarray()` w `generation.worker.ts`.
 - **Warstwowe LOD i culling podziemi**: heightmapa dominującej powierzchni dla `lod >= 2`, `minMeshY = 48` dla `lod === 1`, pomijanie dolnej ściany bedrocka.
 - **Asynchroniczny harmonogram** (`engineScheduler.ts`): kolejki `high`/`normal`/`low`, budżet `4.0 ms` (`requestIdleCallback`) / `flushEngineTasks(2.0)`.

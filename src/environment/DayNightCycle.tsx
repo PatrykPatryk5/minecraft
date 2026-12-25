@@ -6,6 +6,7 @@ import { float, mix, positionLocal, smoothstep as tslSmoothstep, uniform } from 
 import useGameStore from '../store/gameStore';
 import { globalTerrainUniforms } from '../core/constants';
 import { getGraphicsProfile } from '../core/graphicsProfiles';
+import { isWebGL2NativeBackend } from '../core/rendererMode';
 
 const CYCLE_SECONDS = 20 * 60;
 const SKY_RADIUS = 500;
@@ -121,6 +122,15 @@ const DayNightCycle: React.FC = () => {
         horizon: uniform(new THREE.Color('#a4cbef')),
     }), []);
     const skyMaterial = useMemo(() => {
+        if (isWebGL2NativeBackend()) {
+            return new THREE.MeshBasicMaterial({
+                color: '#7db4ec',
+                side: THREE.BackSide,
+                depthWrite: false,
+                fog: false,
+                toneMapped: false,
+            });
+        }
         const mat = new MeshBasicNodeMaterial({
             side: THREE.BackSide,
             depthWrite: false,

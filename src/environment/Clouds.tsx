@@ -18,13 +18,24 @@ import { cos, float, mix, positionLocal, positionWorld, sin, smoothstep, vec3 } 
 import useGameStore from '../store/gameStore';
 import { getGraphicsProfile } from '../core/graphicsProfiles';
 import { globalTerrainUniforms } from '../core/constants';
+import { isWebGL2NativeBackend } from '../core/rendererMode';
 
 const CLOUD_LOWER_Y = 148;
 const CLOUD_UPPER_Y = 172;
 const CLOUD_CIRRUS_Y = 206;
 const CLOUD_SPAN = 1200;
 
-function createVolumetricCloudMaterial(density: number, scale: number, speed: number, tintWarm: number): MeshBasicNodeMaterial {
+function createVolumetricCloudMaterial(density: number, scale: number, speed: number, tintWarm: number): THREE.Material {
+    if (isWebGL2NativeBackend()) {
+        return new THREE.MeshBasicMaterial({
+            color: tintWarm > 0.2 ? '#f4f7fc' : '#e6eefb',
+            transparent: true,
+            opacity: Math.max(0.18, 0.42 - tintWarm * 0.2),
+            depthWrite: false,
+            side: THREE.DoubleSide,
+            fog: false,
+        });
+    }
     const mat = new MeshBasicNodeMaterial({
         transparent: true,
         depthWrite: false,

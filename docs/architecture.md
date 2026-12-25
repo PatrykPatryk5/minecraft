@@ -33,22 +33,38 @@ Main Thread (React 19 + R3F + Zustand + Rapier)
 
 ---
 
-## Kernel WASM v5 (`terrainKernel.wasm`)
+## Kernel WASM v7 (`terrainKernel.wasm`)
 
 Źródło: [`wasm/terrainKernel.ts`](../wasm/terrainKernel.ts) · Wrapper TS: [`src/core/terrainKernel.ts`](../src/core/terrainKernel.ts)  
-Kompilacja: `npm run build:wasm` (`asc wasm/terrainKernel.ts --outFile terrainKernel.wasm --optimize --noAssert --runtime stub`).
+Kompilacja: `npm run build:wasm` (`asc wasm/terrainKernel.ts --outFile terrainKernel.wasm --optimize --noAssert --runtime stub`) oraz automatycznie w CI ([`.github/workflows/ci-build-wasm.yml`](../.github/workflows/ci-build-wasm.yml)).
 
-### Najważniejsze eksporty kernela v5
-- `kernelVersion() -> 5`
+### Najważniejsze eksporty kernela v7
+- `kernelVersion() -> 7`
 - `hash2D`, `valueNoise3D`
 - `isCaveKernel`, `isBedrockKernel`, `getOreKernel`, `shouldPlaceTree`
 - `computeHeightBatch` — batchowe obliczanie wysokości kolumn chunka
 - `fillChunkSubsurface` — jaskinie, bedrock, lawa oraz 9 rodzajów rud w jednym wywołaniu natywnym
 - `fillChunkSurfaceAndWater` — powierzchnia, piaskowiec pustynny i woda do poziomu morza
 - `computeMaxChunkHeight` — szybkie skanowanie najwyższego bloku od góry
+- `computeVertexAO(s1, s2, c)` — natywne obliczanie poziomu Ambient Occlusion (`0–3`)
+- `computeChunkSolidCount()` / `isChunkEmpty()` — szybkie zliczanie/wykrywanie pustych chunków
+- `computeColumnHeightmap()` — heightmapa najwyższych stałych bloków dla dalekiego LOD w jednym przejściu WASM
+- `computeChunkChecksum()` — 32-bitowy hash FNV-1a po wszystkich `65 536` wokselach chunka
+- `countExposedColumns()` — zliczanie kolumn eksponowanych bezpośrednio na powietrze
 - `scanLightSourcesInChunk` + `lightIndexBufPtr` — wykrywanie pochodni, latarni, lawy, glowstone itp.
 
-Wszystkie 24 stałe ID bloków w `wasm/terrainKernel.ts` są zsynchronizowane z [`src/core/blockTypes.ts`](../src/core/blockTypes.ts). Status kernela jest dostępny w oknie debugowania F3 (`Kernel: WASM v5 active`).
+Wszystkie 24 stałe ID bloków w `wasm/terrainKernel.ts` są zsynchronizowane z [`src/core/blockTypes.ts`](../src/core/blockTypes.ts). Status kernela jest dostępny w oknie debugowania F3 (`Kernel: WASM v7 active`).
+
+---
+
+## Single-Draw-Call `FarChunkBatcher` (`THREE.BatchedMesh` + BVH)
+
+Pliki: [`src/world/FarChunkBatch.tsx`](../src/world/FarChunkBatch.tsx), [`src/world/World.tsx`](../src/world/World.tsx), [`src/world/Chunk.tsx`](../src/world/Chunk.tsx), [`src/core/gpuBufferOptimizer.ts`](../src/core/gpuBufferOptimizer.ts)
+
+- Wszystkie dalekie chunki stałe (`lod >= 2`) są automatycznie grupowane w pojedynczy **`THREE.BatchedMesh` (1 draw call)** rozszerzony przez `@three.ez/batched-mesh-extensions` (`createRadixSort`, okresowe `computeBVH()`).
+- Chunki horyzontu (`lod >= 3`) są dodatkowo upraszczane przez `meshoptimizer` (`MeshoptSimplifier.simplify`), pre-inicjalizowany w `assetPreparation.ts`.
+- Przy powrocie chunka do bliskiego LOD (`0`/`1`) lub odmontowaniu jego geometria jest automatycznie usuwana z batcha.
+- Statystyki są dostępne na żywo w oknie F3 (`Batch: N chunks / 1 draw call`).
 
 ---
 

@@ -22,6 +22,8 @@ import TerrainWorker from '../core/generation.worker?worker';
 import { applyModTextureOverrides, getAtlasTexture, getAllAtlasUVs } from '../core/textures';
 import { getModTextureAssets, getWorldgenMods } from '../mods/registry';
 import Chunk from './Chunk';
+import { FarChunkBatcher } from './FarChunkBatch';
+import { createTerrainMaterial } from './terrainMaterial';
 import { globalTerrainUniforms } from '../core/constants';
 import { checkChunkBorders } from '../core/waterSystem';
 import { tickWorld } from '../core/worldTick';
@@ -689,11 +691,24 @@ const World: React.FC<{ onInitialTerrainReady?: () => void }> = ({ onInitialTerr
                 }
                 return isLoaded;
             }));
+            if (farBatcherRef.current) {
+                (globalThis as any).__minecraftBatchStats = `${farBatcherRef.current.count} chunks / 1 draw call`;
+            }
         }
     });
 
+    const farBatcherRef = useRef<FarChunkBatcher | null>(null);
+    if (!farBatcherRef.current) {
+        farBatcherRef.current = new FarChunkBatcher(createTerrainMaterial(getAtlasTexture(), false));
+    }
+    useEffect(() => () => {
+        farBatcherRef.current?.dispose();
+        farBatcherRef.current = null;
+    }, []);
+
     return (
         <>
+            {farBatcherRef.current && <primitive object={farBatcherRef.current.mesh} />}
             {visibleChunks.map((c: ChunkEntry) => (
                 <Chunk
                     key={c.key}
@@ -704,6 +719,7 @@ const World: React.FC<{ onInitialTerrainReady?: () => void }> = ({ onInitialTerr
                     inView={c.inView}
                     hasPhysics={c.distanceSq <= 2}
                     castsShadow={c.inView && c.distanceSq <= 9}
+                    farBatcher={farBatcherRef.current}
                     onMeshed={onChunkMeshed}
                 />
             ))}

@@ -3,16 +3,50 @@ import { MeshStandardNodeMaterial } from 'three/webgpu';
 import { attribute, cameraPosition, cos, mix, modelPosition, normalWorld, positionWorld, positionGeometry, sin, texture, vec3 } from 'three/tsl';
 import { globalTerrainUniforms } from '../core/constants';
 import { getAtlasNormalTexture, getAtlasRoughnessTexture } from '../core/textures';
+import { isWebGL2NativeBackend } from '../core/rendererMode';
 
 const terrainMaterialCache = new WeakMap<THREE.Texture, {
-    solid?: MeshStandardNodeMaterial;
-    water?: MeshStandardNodeMaterial;
+    solid?: THREE.Material;
+    water?: THREE.Material;
+    backend?: 'webgpu' | 'webgl2';
 }>();
 
-export function createTerrainMaterial(atlas: THREE.Texture, water = false): MeshStandardNodeMaterial {
+export function createTerrainMaterial(atlas: THREE.Texture, water = false): any {
+    const backend = isWebGL2NativeBackend() ? 'webgl2' : 'webgpu';
     let cached = terrainMaterialCache.get(atlas);
+    if (cached && cached.backend !== backend) {
+        cached = undefined;
+    }
     const cachedMaterial = water ? cached?.water : cached?.solid;
     if (cachedMaterial) return cachedMaterial;
+
+    // Fast native WebGL2 backend (classic Three.js PBR + normal/roughness maps + Vertex AO)
+    if (backend === 'webgl2') {
+        const material = new THREE.MeshStandardMaterial({
+            map: atlas,
+            ...(water ? {} : {
+                normalMap: getAtlasNormalTexture(),
+                normalScale: new THREE.Vector2(0.55, 0.55),
+                roughnessMap: getAtlasRoughnessTexture(),
+            }),
+            vertexColors: true,
+            alphaTest: water ? 0 : 0.5,
+            transparent: water,
+            opacity: water ? 0.62 : 1,
+            color: water ? new THREE.Color('#2888e0') : new THREE.Color('#ffffff'),
+            side: water ? THREE.DoubleSide : THREE.FrontSide,
+            depthWrite: !water,
+            roughness: water ? 0.08 : 1.0,
+            metalness: water ? 0.18 : 0.04,
+        });
+        if (!cached) {
+            cached = { backend };
+            terrainMaterialCache.set(atlas, cached);
+        }
+        if (water) cached.water = material;
+        else cached.solid = material;
+        return material;
+    }
 
     const material = new MeshStandardNodeMaterial({
         map: atlas,
@@ -102,7 +136,7 @@ export function createTerrainMaterial(atlas: THREE.Texture, water = false): Mesh
     material.positionNode = local.add(vec3(swayX, wave, swayZ));
 
     if (!cached) {
-        cached = {};
+        cached = { backend };
         terrainMaterialCache.set(atlas, cached);
     }
     if (water) cached.water = material;

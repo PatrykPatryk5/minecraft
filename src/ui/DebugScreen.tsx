@@ -36,6 +36,8 @@ const DebugScreen: React.FC = () => {
     const graphicsRef = useRef<HTMLSpanElement>(null);
     const shaderRef = useRef<HTMLSpanElement>(null);
     const schedRef = useRef<HTMLSpanElement>(null);
+    const postRef = useRef<HTMLSpanElement>(null);
+    const batchRef = useRef<HTMLSpanElement>(null);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -93,6 +95,12 @@ const DebugScreen: React.FC = () => {
             }
             if (schedRef.current) {
                 schedRef.current.textContent = (globalThis as any).__minecraftSchedulerStatus || 'Idle';
+            }
+            if (postRef.current) {
+                postRef.current.textContent = (globalThis as any).__minecraftPostProcessStatus || 'Off';
+            }
+            if (batchRef.current) {
+                batchRef.current.textContent = (globalThis as any).__minecraftBatchStats || '0 batched';
             }
             if (xyzRef.current) xyzRef.current.textContent = `${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}`;
             if (blockRef.current) blockRef.current.textContent = `${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)}`;
@@ -164,8 +172,8 @@ const DebugScreen: React.FC = () => {
                 <p>GPU: {gpuName}</p>
                 <p>Graphics: <strong ref={graphicsRef}>FANCY</strong> | RT: <strong ref={rtRef}>Off</strong></p>
                 <p>Kernel: <strong ref={wasmRef}>JS fallback</strong></p>
-                <p>Shaders: <span ref={shaderRef}>On-demand</span></p>
-                <p>Async: <span ref={schedRef}>Idle</span></p>
+                <p>Shaders: <span ref={shaderRef}>On-demand</span> | Post: <span ref={postRef}>Off</span></p>
+                <p>Async: <span ref={schedRef}>Idle</span> | Batch: <span ref={batchRef}>0 batched</span></p>
                 <p>Max Texture: {maxTex}px</p>
                 {(performance as any).memory && <p>Memory: <span ref={memRef}>0 / 0</span></p>}
                 <p>&nbsp;</p>

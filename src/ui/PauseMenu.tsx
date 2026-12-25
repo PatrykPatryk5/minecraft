@@ -323,11 +323,48 @@ const PauseMenu: React.FC = () => {
                             <input type="checkbox" checked={settings.showFps} onChange={(e) => updateSettings({ showFps: e.target.checked })} />
                             FPS
                         </label>
+                        <label
+                            style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}
+                            title="Wyświetla panel GPU/CPU/FPS/draw-call (stats-gl)"
+                        >
+                            <input
+                                type="checkbox"
+                                checked={settings.showStatsGl}
+                                onChange={(e) => updateSettings({ showStatsGl: e.target.checked })}
+                            />
+                            Stats-GL
+                        </label>
+                        <label
+                            style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}
+                            title="Wymusza ExtremePathTracer.tsx (eksperymentalne)"
+                        >
+                            <input
+                                type="checkbox"
+                                checked={settings.forcePathTracer}
+                                onChange={(e) => updateSettings({ forcePathTracer: e.target.checked })}
+                            />
+                            Wymuś RT
+                        </label>
                         <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
                             <input type="checkbox" checked={settings.showTouchControlsOnDesktop}
                                 onChange={(e) => updateSettings({ showTouchControlsOnDesktop: e.target.checked })} />
                             {t('settings.touch_controls_desktop')}
                         </label>
+                    </div>
+                    <div className="setting-row">
+                        <span title="Wymaga ponownego wejścia do świata">Renderer:</span>
+                        <div className="mode-selector compact">
+                            {(['auto', 'webgpu', 'webgl2'] as const).map((mode) => (
+                                <button
+                                    key={mode}
+                                    className={`mode-btn sm${settings.rendererBackend === mode ? ' active' : ''}`}
+                                    title={mode === 'auto' ? 'Auto (WebGPU lub natywny WebGL2)' : mode === 'webgpu' ? 'WebGPU (TSL)' : 'Natywny WebGL2 (N8AO + Bloom)'}
+                                    onClick={() => updateSettings({ rendererBackend: mode })}
+                                >
+                                    {mode === 'auto' ? 'Auto' : mode === 'webgpu' ? 'GPU' : 'GL2'}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                     <div className="setting-row">
                         <span>Cząsteczki:</span>

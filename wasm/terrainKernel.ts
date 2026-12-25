@@ -7,7 +7,7 @@
  */
 
 export function kernelVersion(): i32 {
-    return 5;
+    return 7;
 }
 
 export function hash2D(x: i32, z: i32, seed: i32): u32 {
@@ -359,6 +359,88 @@ export function scanLightSourcesInChunk(): i32 {
 }
 
 export function chunkBlocksPtr(): usize { return changetype<usize>(chunkBlocksBuf); }
+
+/**
+ * Compute Minecraft-style corner Ambient Occlusion level (0 = open, 3 = fully occluded).
+ */
+export function computeVertexAO(s1: i32, s2: i32, c: i32): i32 {
+    if (s1 !== 0 && s2 !== 0) return 3;
+    return (s1 !== 0 ? 1 : 0) + (s2 !== 0 ? 1 : 0) + (c !== 0 ? 1 : 0);
+}
+
+/**
+ * Count total non-air voxels in the 65,536-voxel chunk buffer inside WASM.
+ */
+export function computeChunkSolidCount(): i32 {
+    let count: i32 = 0;
+    for (let i: i32 = 0; i < CHUNK_VOLUME; i++) {
+        if (chunkBlocksBuf[i] !== 0) count++;
+    }
+    return count;
+}
+
+/**
+ * Fast empty-chunk check (returns 1 if completely air, 0 otherwise).
+ */
+export function isChunkEmpty(): i32 {
+    for (let i: i32 = 0; i < CHUNK_VOLUME; i++) {
+        if (chunkBlocksBuf[i] !== 0) return 0;
+    }
+    return 1;
+}
+
+/**
+ * Compute the top solid block Y for every (lx, lz) column directly into `heightBatchOutput`
+ * inside linear memory. Accelerates far LOD heightmap meshing in one WASM call.
+ */
+export function computeColumnHeightmap(): void {
+    for (let lx: i32 = 0; lx < 16; lx++) {
+        for (let lz: i32 = 0; lz < 16; lz++) {
+            const colOff = (lz << 4) | lx;
+            let topY: i16 = 0;
+            for (let y: i32 = 255; y >= 0; y--) {
+                const raw = chunkBlocksBuf[(y << 8) | colOff];
+                if (raw !== 0 && (raw & 0x0FFF) !== BT_WATER) {
+                    topY = <i16>y;
+                    break;
+                }
+            }
+            heightBatchOutput[(lx << 4) | lz] = topY;
+        }
+    }
+}
+
+/**
+ * Fast 32-bit FNV-1a checksum over the entire 65,536-voxel chunk buffer inside WASM.
+ * Useful for instant dirty/diff detection without iterating 65k entries in JS.
+ */
+export function computeChunkChecksum(): u32 {
+    let hash: u32 = 2166136261;
+    for (let i: i32 = 0; i < CHUNK_VOLUME; i++) {
+        hash ^= <u32>chunkBlocksBuf[i];
+        hash *= 16777619;
+    }
+    return hash;
+}
+
+/**
+ * Count how many columns in the 16x16 chunk contain at least one solid surface block
+ * exposed directly to air above it.
+ */
+export function countExposedColumns(): i32 {
+    let exposed: i32 = 0;
+    for (let col: i32 = 0; col < 256; col++) {
+        for (let y: i32 = 254; y >= 0; y--) {
+            const here = chunkBlocksBuf[(y << 8) | col];
+            if (here !== 0) {
+                const above = chunkBlocksBuf[((y + 1) << 8) | col];
+                if (above === 0) exposed++;
+                break;
+            }
+        }
+    }
+    return exposed;
+}
 
 /**
  * Fill bedrock, stone, deepslate, caves, cheese caves, underground lava pools,

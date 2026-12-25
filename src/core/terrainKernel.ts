@@ -10,6 +10,12 @@ export interface TerrainKernel {
     fillChunkSubsurface: (wx0: number, wz0: number, seed: number, caveBias: number) => Uint16Array<ArrayBuffer>;
     fillChunkFull: (wx0: number, wz0: number, seed: number, caveBias: number) => Uint16Array<ArrayBuffer>;
     computeMaxChunkHeight: () => number;
+    computeChunkSolidCount: () => number;
+    computeChunkChecksum: () => number;
+    countExposedColumns: () => number;
+    isChunkEmpty: () => boolean;
+    computeColumnHeightmap: () => Int16Array;
+    computeVertexAO: (s1: number, s2: number, c: number) => number;
     scanLightSources: () => Int32Array;
     isCave: (x: number, y: number, z: number, seed: number, densityBias: number) => boolean;
     isBedrock: (x: number, y: number, z: number, seed: number) => boolean;
@@ -53,6 +59,12 @@ export function initializeTerrainKernel(): Promise<TerrainKernel> {
             const fillChunkSubsurface = ex.fillChunkSubsurface;
             const fillChunkSurfaceAndWater = ex.fillChunkSurfaceAndWater;
             const computeMaxChunkHeight = ex.computeMaxChunkHeight;
+            const computeChunkSolidCount = ex.computeChunkSolidCount;
+            const computeChunkChecksum = ex.computeChunkChecksum;
+            const countExposedColumns = ex.countExposedColumns;
+            const isChunkEmpty = ex.isChunkEmpty;
+            const computeColumnHeightmap = ex.computeColumnHeightmap;
+            const computeVertexAO = ex.computeVertexAO;
             const scanLightSourcesInChunk = ex.scanLightSourcesInChunk;
             const lightIndexBufPtr = ex.lightIndexBufPtr;
             const chunkBlocksPtr = ex.chunkBlocksPtr;
@@ -67,6 +79,12 @@ export function initializeTerrainKernel(): Promise<TerrainKernel> {
                 typeof fillChunkSubsurface !== 'function' ||
                 typeof fillChunkSurfaceAndWater !== 'function' ||
                 typeof computeMaxChunkHeight !== 'function' ||
+                typeof computeChunkSolidCount !== 'function' ||
+                typeof computeChunkChecksum !== 'function' ||
+                typeof countExposedColumns !== 'function' ||
+                typeof isChunkEmpty !== 'function' ||
+                typeof computeColumnHeightmap !== 'function' ||
+                typeof computeVertexAO !== 'function' ||
                 typeof scanLightSourcesInChunk !== 'function' ||
                 typeof lightIndexBufPtr !== 'function' ||
                 typeof chunkBlocksPtr !== 'function' ||
@@ -147,6 +165,16 @@ export function initializeTerrainKernel(): Promise<TerrainKernel> {
                     return blocksView!.slice();
                 },
                 computeMaxChunkHeight: () => Number(computeMaxChunkHeight()),
+                computeChunkSolidCount: () => Number(computeChunkSolidCount()),
+                computeChunkChecksum: () => Number(computeChunkChecksum()) >>> 0,
+                countExposedColumns: () => Number(countExposedColumns()),
+                isChunkEmpty: () => Number(isChunkEmpty()) === 1,
+                computeColumnHeightmap: () => {
+                    ensureViews();
+                    computeColumnHeightmap();
+                    return hOutView!.slice(0, 256);
+                },
+                computeVertexAO: (s1, s2, c) => Number(computeVertexAO(s1, s2, c)),
                 scanLightSources: () => {
                     ensureViews();
                     const count = Number(scanLightSourcesInChunk());

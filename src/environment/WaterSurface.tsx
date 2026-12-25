@@ -11,6 +11,7 @@
 import React, { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { isWebGL2NativeBackend } from '../core/rendererMode';
 import { cameraPosition, cos, normalWorld, positionGeometry, positionWorld, sin, vec3 } from 'three/tsl';
 import useGameStore, { chunkKey } from '../store/gameStore';
 import { BlockType } from '../core/blockTypes';
@@ -19,10 +20,21 @@ import { globalTerrainUniforms } from '../core/constants';
 
 const MAX_SURFACE_SCAN_RADIUS = 12;
 
-let cachedWaterMaterial: MeshStandardNodeMaterial | null = null;
-let cachedLavaMaterial: MeshStandardNodeMaterial | null = null;
+let cachedWaterMaterial: THREE.Material | null = null;
+let cachedLavaMaterial: THREE.Material | null = null;
 
-function getWaterMaterial(): MeshStandardNodeMaterial {
+function getWaterMaterial(): THREE.Material {
+    if (isWebGL2NativeBackend()) {
+        return new THREE.MeshStandardMaterial({
+            color: '#2378d8',
+            transparent: true,
+            opacity: 0.62,
+            roughness: 0.08,
+            metalness: 0.18,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+        });
+    }
     if (cachedWaterMaterial) return cachedWaterMaterial;
 
     const mat = new MeshStandardNodeMaterial({
@@ -61,7 +73,16 @@ function getWaterMaterial(): MeshStandardNodeMaterial {
     return mat;
 }
 
-function getLavaMaterial(): MeshStandardNodeMaterial {
+function getLavaMaterial(): THREE.Material {
+    if (isWebGL2NativeBackend()) {
+        return new THREE.MeshStandardMaterial({
+            color: '#ff6600',
+            emissive: '#ff4400',
+            emissiveIntensity: 1.4,
+            roughness: 0.35,
+            side: THREE.DoubleSide,
+        });
+    }
     if (cachedLavaMaterial) return cachedLavaMaterial;
 
     const mat = new MeshStandardNodeMaterial({

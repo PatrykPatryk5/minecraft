@@ -12,7 +12,18 @@ Wszystkie ustawienia renderera, cieni, tekstur, chmur, cząsteczek i ray tracing
 | **`fast`** | Zbalansowana wydajność | Podstawowe | Włączone | `2×` | Szybkie | Wyłączony |
 | **`fancy`** | Domyślna wysoka jakość | Dynamiczne (`2048²`) | Włączone | `4×` | `3800` | `ACES` + `Bloom` |
 | **`fabulous`** | Ulepszone oświetlenie i detale | Wysoka rozdzielczość (`2048²`) | Włączone (3 warstwy) | `8×` | `6500` | `AgX` + `Bloom` + `GTAO (0.5×)` |
-| **`extreme`** | Najwyższa jakość + Native WebGPU GI | Ultra (`4096²`) | Włączone (3 warstwy) | `16×` | `9000` | **`AgX` + `Bloom` + `SSGI` (Native WebGPU)** |
+| **`extreme`** | Najwyższa jakość + High-Res GTAO | Ultra (`4096²`) | Włączone (3 warstwy) | `16×` | `9000` | **`AgX` + `Bloom` + `GTAO (0.75×)` / `N8AO`** |
+
+---
+
+## Dualny backend renderowania (`auto` / `webgpu` / `webgl2`)
+
+Pliki: [`src/core/rendererMode.ts`](../src/core/rendererMode.ts), [`src/GameCanvas.tsx`](../src/GameCanvas.tsx), [`src/effects/WebGL2PostProcessing.tsx`](../src/effects/WebGL2PostProcessing.tsx), [`src/effects/StatsGlMonitor.tsx`](../src/effects/StatsGlMonitor.tsx)
+
+- **`auto` (domyślny)**: używa `WebGPURenderer` (TSL + `RenderPipeline`) tylko wtedy, gdy przeglądarka udostępnia `navigator.gpu`; w przeciwnym razie automatycznie uruchamia **natywny `THREE.WebGLRenderer`** (zero błędów `getProgramParameter: attempt to use a deleted object`).
+- **`webgpu`**: natywne `MeshStandardNodeMaterial`/`MeshBasicNodeMaterial`, `RenderPipeline` z `AgX`/`ACES`, `BloomNode` oraz `GTAONode` (`0.5×` w `fabulous`, `0.75×` w `extreme`).
+- **`webgl2`**: natywny `THREE.WebGLRenderer` + `@react-three/postprocessing` (`EffectComposer`, `N8AO`, `Bloom`, `ToneMappingMode.AGX`/`ACES_FILMIC`).
+- **Opcje w Menu pauzy**: przełącznik `Renderer: Auto / GPU / GL2`, checkbox `Stats-GL` (panel GPU/CPU/FPS/draw-call) oraz `Wymuś RT` (eksperymentalne wymuszenie `ExtremePathTracer.tsx`).
 
 ---
 

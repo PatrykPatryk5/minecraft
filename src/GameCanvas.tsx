@@ -25,7 +25,11 @@ import { getAtlasTexture } from './core/textures';
 import { createTerrainMaterial } from './world/terrainMaterial';
 import ExtremePathTracer from './effects/ExtremePathTracer';
 import TSLPostProcessing from './effects/TSLPostProcessing';
+import WebGL2PostProcessing from './effects/WebGL2PostProcessing';
+import StatsGlMonitor from './effects/StatsGlMonitor';
 import { getGraphicsProfile } from './core/graphicsProfiles';
+import { isWebGL2NativeBackend, resolvePreferredBackend, setActiveRendererBackend } from './core/rendererMode';
+import { probeWebGPUCapabilities } from './core/gpuBufferOptimizer';
 
 function TerrainShaderWarmup({ onProgress, onPrepared }: { onProgress: (progress: number) => void; onPrepared: () => void }) {
     const { gl, scene, camera } = useThree();
@@ -168,6 +172,7 @@ function RendererSettings({ graphics }: { graphics: GraphicsQuality }) {
 function SceneContent({ onInitialTerrainReady }: { onInitialTerrainReady: () => void }) {
     const dimension = useGameStore((s) => s.dimension);
     const graphics = useGameStore((s) => s.settings.graphics);
+    const forcePathTracer = useGameStore((s) => s.settings.forcePathTracer);
     const isPaused = useGameStore((s) => s.isPaused);
 
     return (
@@ -192,8 +197,15 @@ function SceneContent({ onInitialTerrainReady }: { onInitialTerrainReady: () => 
             <SafeModule name="HandheldLight"><HandheldLight /></SafeModule>
             <SafeModule name="EnchantingTables"><EnchantingTables /></SafeModule>
             <SafeModule name="BlockParticles"><BlockParticles /></SafeModule>
-            <SafeModule name="TSLPostProcessing"><TSLPostProcessing /></SafeModule>
-            {graphics === 'extreme' && <SafeModule name="ExtremePathTracer"><ExtremePathTracer /></SafeModule>}
+            <SafeModule name="StatsGlMonitor"><StatsGlMonitor /></SafeModule>
+            {isWebGL2NativeBackend() ? (
+                <SafeModule name="WebGL2PostProcessing"><WebGL2PostProcessing /></SafeModule>
+            ) : (
+                <>
+                    <SafeModule name="TSLPostProcessing"><TSLPostProcessing /></SafeModule>
+                    {(graphics === 'extreme' || forcePathTracer) && <SafeModule name="ExtremePathTracer"><ExtremePathTracer /></SafeModule>}
+                </>
+            )}
         </>
     );
 }
@@ -224,6 +236,12 @@ export default function GameCanvas({ fov, graphics, onPrepared, onPreparationPro
     }, [onPrepared, shaderPrepared, terrainPrepared]);
 
     useEffect(() => {
+        void probeWebGPUCapabilities().then((caps) => {
+            (globalThis as any).__minecraftWebGPUCaps = caps;
+        });
+    }, []);
+
+    useEffect(() => {
         if (terrainPrepared) return;
         const timeout = window.setTimeout(() => {
             console.warn('[MC] Initial terrain preparation timed out; continuing while remaining chunks load.');
@@ -236,6 +254,23 @@ export default function GameCanvas({ fov, graphics, onPrepared, onPreparationPro
         <Canvas
             camera={{ fov, near: 0.1, far: 1400, position: [0, 80, 0] }}
             gl={async (props) => {
+                const pref = useGameStore.getState().settings.rendererBackend ?? 'auto';
+                const chosen = resolvePreferredBackend(pref);
+                setActiveRendererBackend(chosen);
+
+                if (chosen === 'webgl2') {
+                    const renderer = new THREE.WebGLRenderer({
+                        canvas: props.canvas as HTMLCanvasElement,
+                        antialias: profile.antialias,
+                        powerPreference: 'high-performance',
+                        stencil: false,
+                        depth: true,
+                        alpha: false,
+                    });
+                    console.info('[MC R3F] Active graphics backend: WebGL2 (Native THREE.WebGLRenderer)');
+                    return renderer;
+                }
+
                 const { WebGPURenderer } = await import('three/webgpu');
                 const rendererOptions = { ...props } as Record<string, unknown>;
                 delete rendererOptions.powerPreference;
@@ -249,9 +284,9 @@ export default function GameCanvas({ fov, graphics, onPrepared, onPreparationPro
                     forceWebGL: false,
                 } as any);
                 await renderer.init();
-                const backend = (renderer as any).backend?.isWebGPUBackend ? 'WebGPU' : 'WebGL2 fallback';
-                console.info(`[MC R3F] Active graphics backend: ${backend}`);
-                (globalThis as any).__minecraftRendererBackend = backend;
+                const isGpu = Boolean((renderer as any).backend?.isWebGPUBackend);
+                setActiveRendererBackend(isGpu ? 'webgpu' : 'webgl2');
+                console.info(`[MC R3F] Active graphics backend: ${isGpu ? 'WebGPU' : 'WebGL2 fallback'}`);
                 return renderer as unknown as THREE.WebGLRenderer;
             }}
             shadows={useShadows ? { type: THREE.PCFShadowMap } : false}
