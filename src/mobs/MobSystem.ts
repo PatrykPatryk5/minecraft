@@ -12,6 +12,7 @@
 
 import useGameStore, { type Dimension } from '../store/gameStore';
 import { BLOCK_DATA, BlockType } from '../core/blockTypes';
+import { emitEngineEvent } from '../core/engineEvents';
 import { playSound } from '../audio/sounds';
 import { getNextStep, isSolid } from './pathfinding';
 import { MAX_HEIGHT } from '../core/terrainGen';
@@ -19,7 +20,9 @@ import { MAX_HEIGHT } from '../core/terrainGen';
 // ─── Types ──────────────────────────────────────────────
 export type MobType = 'zombie' | 'skeleton' | 'creeper' | 'pig' | 'cow' | 'sheep'
     | 'enderman' | 'spider' | 'blaze' | 'chicken' | 'wolf' | 'villager' | 'iron_golem'
-    | 'witch' | 'pillager' | 'polar_bear';
+    | 'witch' | 'pillager' | 'polar_bear' | 'fox' | 'bee' | 'slime' | 'rabbit'
+    | 'axolotl' | 'panda' | 'llama' | 'turtle' | 'goat' | 'horse' | 'camel' | 'frog' | 'dolphin' | 'mooshroom' | 'parrot'
+    | 'cat' | 'squid' | 'bat' | 'ocelot' | 'husk' | 'stray' | 'phantom' | 'allay' | 'warden';
 
 export interface Mob {
     id: number;
@@ -57,6 +60,30 @@ export const MOB_STATS: Record<MobType, { health: number; speed: number; damage:
     witch: { health: 26, speed: 1.4, damage: 4, hostile: true, color: '#4d2b66' },
     pillager: { health: 24, speed: 1.9, damage: 4, hostile: true, color: '#5c5f63' },
     polar_bear: { health: 30, speed: 1.6, damage: 6, hostile: false, color: '#f2f2f2' },
+    fox: { health: 10, speed: 2.6, damage: 2, hostile: false, color: '#d86a24' },
+    bee: { health: 10, speed: 2.0, damage: 2, hostile: false, color: '#f2c12e' },
+    slime: { health: 16, speed: 1.5, damage: 3, hostile: true, color: '#58c94b' },
+    rabbit: { health: 3, speed: 2.8, damage: 0, hostile: false, color: '#c4a882' },
+    axolotl: { health: 14, speed: 1.4, damage: 2, hostile: false, color: '#f5a3c7' },
+    panda: { health: 20, speed: 1.1, damage: 4, hostile: false, color: '#f2f2f2' },
+    llama: { health: 22, speed: 1.5, damage: 1, hostile: false, color: '#d8c39e' },
+    turtle: { health: 30, speed: 0.7, damage: 0, hostile: false, color: '#3b8c4e' },
+    goat: { health: 10, speed: 2.1, damage: 2, hostile: false, color: '#e8e4da' },
+    horse: { health: 24, speed: 3.1, damage: 0, hostile: false, color: '#8f5f3a' },
+    camel: { health: 32, speed: 2.2, damage: 0, hostile: false, color: '#cca466' },
+    frog: { health: 10, speed: 1.6, damage: 0, hostile: false, color: '#c4833e' },
+    dolphin: { health: 10, speed: 2.8, damage: 3, hostile: false, color: '#7c9cb8' },
+    mooshroom: { health: 10, speed: 1.0, damage: 0, hostile: false, color: '#a32c2c' },
+    parrot: { health: 6, speed: 2.2, damage: 0, hostile: false, color: '#d93829' },
+    cat: { health: 10, speed: 2.3, damage: 0, hostile: false, color: '#d9a45b' },
+    squid: { health: 10, speed: 1.4, damage: 0, hostile: false, color: '#2b4a6f' },
+    bat: { health: 6, speed: 2.5, damage: 0, hostile: false, color: '#4c3e32' },
+    ocelot: { health: 10, speed: 2.8, damage: 0, hostile: false, color: '#d8a64e' },
+    husk: { health: 20, speed: 1.9, damage: 4, hostile: true, color: '#9c8a66' },
+    stray: { health: 20, speed: 2.0, damage: 4, hostile: true, color: '#7c96a3' },
+    phantom: { health: 20, speed: 2.9, damage: 6, hostile: true, color: '#394661' },
+    allay: { health: 20, speed: 2.3, damage: 0, hostile: false, color: '#5ec9f0' },
+    warden: { health: 500, speed: 1.7, damage: 15, hostile: true, color: '#14333d' },
 };
 
 // ─── Constants ──────────────────────────────────────────
@@ -88,6 +115,30 @@ const MOB_HITBOXES: Record<MobType, { height: number; radius: number }> = {
     witch: { height: 1.95, radius: 0.34 },
     pillager: { height: 1.95, radius: 0.34 },
     polar_bear: { height: 1.4, radius: 0.65 },
+    fox: { height: 0.65, radius: 0.32 },
+    bee: { height: 0.55, radius: 0.28 },
+    slime: { height: 1.0, radius: 0.52 },
+    rabbit: { height: 0.5, radius: 0.24 },
+    axolotl: { height: 0.42, radius: 0.34 },
+    panda: { height: 1.25, radius: 0.62 },
+    llama: { height: 1.85, radius: 0.48 },
+    turtle: { height: 0.45, radius: 0.55 },
+    goat: { height: 1.25, radius: 0.40 },
+    horse: { height: 1.75, radius: 0.56 },
+    camel: { height: 2.25, radius: 0.72 },
+    frog: { height: 0.42, radius: 0.30 },
+    dolphin: { height: 0.65, radius: 0.45 },
+    mooshroom: { height: 1.25, radius: 0.46 },
+    parrot: { height: 0.72, radius: 0.25 },
+    cat: { height: 0.60, radius: 0.30 },
+    squid: { height: 0.90, radius: 0.42 },
+    bat: { height: 0.45, radius: 0.25 },
+    ocelot: { height: 0.62, radius: 0.30 },
+    husk: { height: 1.8, radius: 0.36 },
+    stray: { height: 1.8, radius: 0.32 },
+    phantom: { height: 0.55, radius: 0.52 },
+    allay: { height: 0.65, radius: 0.25 },
+    warden: { height: 2.9, radius: 0.55 },
 };
 
 let nextMobId = 1;
@@ -100,7 +151,7 @@ const SPAWN_INTERVAL = 1000;
 export function spawnMob(type: MobType, x: number, y: number, z: number): Mob {
     const stats = MOB_STATS[type];
     const dimension = useGameStore.getState().dimension;
-    return {
+    const mob: Mob = {
         id: nextMobId++,
         type,
         dimension,
@@ -118,6 +169,8 @@ export function spawnMob(type: MobType, x: number, y: number, z: number): Mob {
         hurtTimer: 0,
         despawnTimer: 0,
     };
+    emitEngineEvent('mob:spawned', { id: mob.id, type: mob.type });
+    return mob;
 }
 
 /** Main update loop — call from useFrame or game tick */
@@ -757,29 +810,55 @@ function trySpawnMob(playerPos: [number, number, number], dayTime: number): Mob 
     } else if (isNether) {
         type = 'blaze';
     } else if (isNight) {
-        const rNight = Math.random();
-        if (rNight < 0.24) type = 'zombie';
-        else if (rNight < 0.42) type = 'skeleton';
-        else if (rNight < 0.56) type = 'creeper';
-        else if (rNight < 0.70) type = 'spider';
-        else if (rNight < 0.80) type = 'pillager';
-        else if (rNight < 0.88) type = 'witch';
-        else if (rNight < 0.94) type = 'wolf';
-        else type = 'enderman';
+        if (groundBlock === BlockType.SAND && Math.random() < 0.45) {
+            type = 'husk';
+        } else if (groundBlock === BlockType.SNOW && Math.random() < 0.45) {
+            type = 'stray';
+        } else {
+            const rNight = Math.random();
+            if (rNight < 0.24) type = 'zombie';
+            else if (rNight < 0.42) type = 'skeleton';
+            else if (rNight < 0.56) type = 'creeper';
+            else if (rNight < 0.70) type = 'spider';
+            else if (rNight < 0.80) type = 'pillager';
+            else if (rNight < 0.88) type = 'witch';
+            else if (rNight < 0.94) type = 'slime';
+            else if (rNight < 0.965) type = 'bat';
+            else if (rNight < 0.985) type = 'wolf';
+            else type = 'enderman';
+        }
     } else {
         // Day spawning: Polar Bear on snow, passive mobs + village NPCs on grass
         if (groundBlock === BlockType.SNOW) {
             type = 'polar_bear';
+        } else if (groundBlock === BlockType.SAND) {
+            const rs = Math.random();
+            if (rs < 0.55) type = 'turtle';
+            else if (rs < 0.80) type = 'camel';
+            else type = 'rabbit';
         } else if (groundBlock !== BlockType.GRASS) {
             return null;
         } else {
             const rDay = Math.random();
-            if (rDay < 0.22) type = 'pig';
-            else if (rDay < 0.44) type = 'cow';
-            else if (rDay < 0.62) type = 'sheep';
-            else if (rDay < 0.76) type = 'chicken';
-            else if (rDay < 0.88) type = 'wolf';
-            else if (rDay < 0.96) type = 'villager';
+            if (rDay < 0.14) type = 'pig';
+            else if (rDay < 0.28) type = 'cow';
+            else if (rDay < 0.40) type = 'sheep';
+            else if (rDay < 0.52) type = 'chicken';
+            else if (rDay < 0.62) type = 'horse';
+            else if (rDay < 0.70) type = 'wolf';
+            else if (rDay < 0.77) type = 'fox';
+            else if (rDay < 0.82) type = 'bee';
+            else if (rDay < 0.86) type = 'rabbit';
+            else if (rDay < 0.88) type = 'goat';
+            else if (rDay < 0.91) type = 'axolotl';
+            else if (rDay < 0.93) type = 'panda';
+            else if (rDay < 0.94) type = 'llama';
+            else if (rDay < 0.96) type = 'frog';
+            else if (rDay < 0.975) type = 'mooshroom';
+            else if (rDay < 0.985) type = 'parrot';
+            else if (rDay < 0.990) type = 'cat';
+            else if (rDay < 0.994) type = 'ocelot';
+            else if (rDay < 0.998) type = 'villager';
             else type = 'iron_golem';
         }
     }

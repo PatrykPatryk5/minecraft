@@ -1,8 +1,8 @@
 import type { Biome } from '../core/terrainGen';
 
 export const MOD_MANIFEST_VERSION = 1;
-export const MOD_WASM_API_VERSION = 6;
-export type ModWasmApiVersion = 1 | 2 | 3 | 4 | 5 | 6;
+export const MOD_WASM_API_VERSION = 7;
+export type ModWasmApiVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 export const MAX_MOD_WASM_BYTES = 256 * 1024;
 export const MAX_MOD_BIOMES = 16;
 export const MAX_MOD_BLOCKS = 32;

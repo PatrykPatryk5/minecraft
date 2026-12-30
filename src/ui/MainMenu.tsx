@@ -14,10 +14,10 @@ import { registerCustomMusicTrack, playCustomMusicTrack } from '../audio/sounds'
 import ModsScreen from './ModsScreen';
 
 const SPLASHES = [
-    'Zbudowany w React!', 'Piksele!', 'Kopaj głęboko!', 'Craftuj mądrze!',
-    '60 FPS!', 'TypeScript 5.9!', '100% darmowe!', 'WebGPU ready!',
-    'Polskie napisy!', 'Three.js inside!', 'Zustand powered!', 'Open Source!',
-    'Więcej bloków!', 'Survival mode!', 'Multiplayer!', '4 workery!',
+    'Zbudowany w React 19!', 'Piksele!', 'Kopaj głęboko!', 'Craftuj mądrze!',
+    'WASM v7 inside!', 'Three.js 0.188!', '100% darmowe!', 'WebGPU + TSL!',
+    'Direct P2P (0 sygn.)!', 'Polskie napisy!', 'Zustand powered!', 'FarChunkBatch!',
+    'C418 Ambient Music!', 'Lisy i pszczoły!', 'Nowe wioski!', 'Natywne N8AO & GTAO!',
 ];
 
 const MenuHome: React.FC = () => {
@@ -97,9 +97,31 @@ const MenuHome: React.FC = () => {
 
             <div className="menu-buttons">
                 {hasSave ? (
-                    <button className="mc-btn primary" onClick={(e) => { e.stopPropagation(); handleContinue(); }}>
-                        🟢 {t('menu.continue')}{savedWorldInfo ? ` (${savedWorldInfo.name})` : ''}
-                    </button>
+                    <div style={{ display: 'flex', gap: 6, width: '100%' }}>
+                        <button
+                            className="mc-btn primary"
+                            style={{ flex: 1 }}
+                            title={savedWorldInfo ? `Seed: ${savedWorldInfo.seed}` : undefined}
+                            onClick={(e) => { e.stopPropagation(); handleContinue(); }}
+                        >
+                            🟢 {t('menu.continue')}{savedWorldInfo ? ` (${savedWorldInfo.name})` : ''}
+                        </button>
+                        <button
+                            className="mc-btn"
+                            style={{ width: 'auto', minWidth: 46, padding: '0 12px', borderColor: 'rgba(255,90,90,0.45)' }}
+                            title="Usuń zapisany świat"
+                            onClick={async (e) => {
+                                e.stopPropagation();
+                                if (!confirm('Czy na pewno usunąć zapisany świat? Tej operacji nie można cofnąć.')) return;
+                                await clearAllChunks();
+                                clearPlayerState();
+                                setHasSave(false);
+                                setSavedWorldInfo(null);
+                            }}
+                        >
+                            🗑
+                        </button>
+                    </div>
                 ) : null}
 
                 <button className={hasSave ? "mc-btn" : "mc-btn primary"} onClick={(e) => { e.stopPropagation(); setScreen('worldCreate'); }}>
@@ -267,6 +289,24 @@ const WorldCreate: React.FC = () => {
                     >
                         🎲
                     </button>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                    {[
+                        { label: '🏔 Alpy', val: 'alpine-peaks-2026' },
+                        { label: '🏜 Pustynia', val: 'golden-oasis' },
+                        { label: '🌊 Wyspy', val: 'emerald-archipelago' },
+                        { label: '🌲 Tajga', val: 'nordic-taiga' },
+                    ].map((preset) => (
+                        <button
+                            key={preset.val}
+                            type="button"
+                            className="mode-btn sm"
+                            style={{ fontSize: 8, padding: '4px 8px' }}
+                            onClick={() => setSeed(preset.val)}
+                        >
+                            {preset.label}
+                        </button>
+                    ))}
                 </div>
             </div>
 

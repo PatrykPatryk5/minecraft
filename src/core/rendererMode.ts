@@ -6,6 +6,8 @@
  *   - `webgl2`: Classic Three.js WebGLRenderer + standard PBR + @react-three/postprocessing + N8AO
  */
 
+import { emitEngineEvent } from './engineEvents';
+
 export type RendererBackendPreference = 'auto' | 'webgpu' | 'webgl2';
 export type ActiveRendererBackend = 'webgpu' | 'webgl2';
 
@@ -15,6 +17,7 @@ export function setActiveRendererBackend(backend: ActiveRendererBackend): void {
     activeBackend = backend;
     (globalThis as any).__minecraftRendererBackend =
         backend === 'webgpu' ? 'WebGPU (TSL)' : 'WebGL2 (Native)';
+    emitEngineEvent('renderer:switched', { backend });
 }
 
 export function getActiveRendererBackend(): ActiveRendererBackend {

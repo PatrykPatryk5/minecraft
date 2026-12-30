@@ -28,6 +28,7 @@ import { globalTerrainUniforms } from '../core/constants';
 import { checkChunkBorders } from '../core/waterSystem';
 import { tickWorld } from '../core/worldTick';
 import { scheduleEngineTask, flushEngineTasks, clearEngineScheduler } from '../core/engineScheduler';
+import { emitEngineEvent } from '../core/engineEvents';
 
 const UNLOAD_BUFFER = 3;
 const RETRY_CHECKS_PER_FRAME = 64;
@@ -130,6 +131,10 @@ const World: React.FC<{ onInitialTerrainReady?: () => void }> = ({ onInitialTerr
         if (initialMeshedKeysRef.current.size >= 9) {
             initialTerrainReadyRef.current = true;
             onInitialTerrainReady?.();
+            emitEngineEvent('world:ready', {
+                seed: useGameStore.getState().worldSeed,
+                dimension: useGameStore.getState().dimension,
+            });
         }
     }, [onInitialTerrainReady]);
 

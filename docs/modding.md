@@ -2,7 +2,7 @@
 
 Mody importuje się w menu **Mody** jako jeden plik manifestu `.json`, opcjonalny moduł `.wasm` (o tej samej nazwie bazowej), pliki tekstur (`PNG`, `WebP`, `JPEG`) oraz opcjonalne eksperymentalne pliki dźwiękowe (`MP3`, `WAV`, `OGG`). Wszystkie pliki są walidowane przed instalacją i przechowywane lokalnie w IndexedDB (`minecraft-mods`).
 
-Z menu **Mody** możesz też kliknąć **„📄 Szablon JSON (API v6)”**, aby pobrać gotowy, poprawny manifest startowy, oraz **„📤 Manifest”** przy dowolnym zainstalowanym modzie, aby go wyeksportować.
+Z menu **Mody** możesz też kliknąć **„📄 Szablon JSON (API v7)”**, aby pobrać gotowy, poprawny manifest startowy, oraz **„📤 Manifest”** przy dowolnym zainstalowanym modzie, aby go wyeksportować.
 
 Gotowe pliki przykładowe:
 - [`docs/examples/example-mod.json`](./examples/example-mod.json)
@@ -47,7 +47,7 @@ Wszystkie stałe limitów znajdują się w [`src/mods/types.ts`](../src/mods/typ
   "license": "MIT",
   "tags": ["worldgen", "biomes", "blocks"],
   "multiplayerCompatible": true,
-  "wasmApiVersion": 6,
+  "wasmApiVersion": 7,
   "translations": {
     "pl": {
       "game.menu.mods": "Mody i dodatki",
@@ -208,9 +208,9 @@ Katalogi tekstów dla maksymalnie `12` języków (np. `pl`, `en`, `pt-BR`):
 
 ---
 
-## Opcjonalne WASM (API v1–v6)
+## Opcjonalne WASM (API v1–v7)
 
-Dołącz plik `.wasm` o **tej samej nazwie bazowej** co manifest `.json` i ustaw `"wasmApiVersion"` (`1`–`6`). Moduł **nie może importować** funkcji ani pamięci hosta. Każda kolejna wersja API wymaga wszystkich eksportów poprzednich wersji:
+Dołącz plik `.wasm` o **tej samej nazwie bazowej** co manifest `.json` i ustaw `"wasmApiVersion"` (`1`–`7`). Moduł **nie może importować** funkcji ani pamięci hosta. Każda kolejna wersja API wymaga wszystkich eksportów poprzednich wersji:
 
 | Wersja API | Wymagany eksport | Sygnatura | Zakres / znaczenie |
 |---|---|---|---|
@@ -221,14 +221,53 @@ Dołącz plik `.wasm` o **tej samej nazwie bazowej** co manifest `.json` i ustaw
 | **v4** | `tree_density_offset` | `(x, z, biome_id) -> i32` | `-25..25` (`+` zmniejsza, `-` zwiększa gęstość drzew) |
 | **v5** | `cave_density_offset` | `(x, y, z) -> i32` | `-25..25` (`+` zwiększa, `-` zmniejsza gęstość jaskiń) |
 | **v6** | `flora_density_offset` | `(x, z, biome_id) -> i32` | `-25..25` (wpływa na gęstość trawy i kwiatów) |
+| **v7** | `structure_density_offset` | `(cx, cz, biome_id) -> i32` | `-25..25` (wpływa na gęstość struktur w regionach) |
 
 Pełny szablon WAT znajdziesz w [`docs/examples/example-mod.wat`](./examples/example-mod.wat).
+
+---
+
+## Mod Engine SDK v2 (`globalThis.__minecraftModAPI`)
+
+Plik źródłowy: [`src/mods/modSdk.ts`](../src/mods/modSdk.ts)
+
+Po uruchomieniu gry silnik udostępnia bezpieczne, przestrzenne API (`mod:<namespace>:<name>`) pozwalające modom i narzędziom deweloperskim integrować się z rdzeniem gry bez blokowania pętli klatki:
+
+```ts
+const api = globalThis.__minecraftModAPI;
+
+// 1. Pub/Sub (engineEvents.ts) — w tym jednorazowa subskrypcja once()
+const unsubscribe = api.events.on('block:placed', ({ x, y, z, blockId }) => {
+    console.log('Postawiono blok', blockId, x, y, z);
+});
+api.events.once('player:damaged', ({ finalDamage }) => {
+    console.log('Pierwsze obrażenia:', finalDamage);
+});
+
+// 2. Plugin Registry (pluginRegistry.ts) — automatyczny prefiks "mod:<id>:"
+api.plugins.register('example.highlands', {
+    name: 'hud-hook',
+    init() { console.log('Mod plugin ready!'); },
+    tick(dt) { /* lekka logika co klatkę */ },
+    dispose() { unsubscribe(); },
+});
+
+// 3. Cooperative Async Scheduler (engineScheduler.ts)
+api.scheduler.schedule('example.task', () => { /* praca w tle */ }, 'low');
+api.scheduler.scheduleChunked('example.batch', [1, 2, 3, 4], (item) => {}, 2);
+api.scheduler.cancel('example.task');
+
+// 4. Bezpośrednie API świata i WASM v9
+console.log(api.world.getSeed(), api.world.getDimension(), api.world.getHealth());
+const kernel = await api.wasm.getKernel();
+console.log('WASM v' + kernel.version, kernel.computeMiningTime(3.0, 3, 2, true));
+```
 
 Walidacja odbywa się w izolowanym workerze [`wasmValidator.worker.ts`](../src/mods/wasmValidator.worker.ts), a skompilowany `WebAssembly.Module` jest przekazywany do workerów generowania terenu. Limit czasu generowania pojedynczego chunka z aktywnym WASM to `5` sekund.
 
 ---
 
-## Kernel WASM silnika gry (`terrainKernel.wasm` v5)
+## Kernel WASM silnika gry (`terrainKernel.wasm` v9)
 
 Silnik gry kompiluje własny kernel z AssemblyScript ([`wasm/terrainKernel.ts`](../wasm/terrainKernel.ts)) poleceniem:
 
@@ -236,7 +275,7 @@ Silnik gry kompiluje własny kernel z AssemblyScript ([`wasm/terrainKernel.ts`](
 npm run build:wasm
 ```
 
-Skrypty `npm run dev` i `npm run build` uruchamiają ten krok automatycznie. Kernel v5 obsługuje m.in. batchowe liczenie wysokości, jaskinie, bedrock, lawę, 9 rodzajów rud, powierzchnię, wodę do poziomu morza, skan źródeł światła oraz szum biomów modów (`noiseMode: "wasm-value"`). Więcej w [`docs/architecture.md`](./architecture.md).
+Skrypty `npm run dev` i `npm run build` uruchamiają ten krok automatycznie. Kernel v9 obsługuje batchowe liczenie wysokości, jaskinie, bedrock, lawę, 9 rodzajów rud, powierzchnię, wodę do poziomu morza, skan źródeł światła, `computeVertexAO`, `computeColumnHeightmap`, `computeChunkChecksum`, `countExposedColumns`, `packBlockIndex`, `computeLightingLevel`, `computeFallDamage`, `computeArmorReduction`, `isFlammableBlock`, `computeMiningTime`, `computeExplosionFalloff` oraz szum biomów modów (`noiseMode: "wasm-value"`). Więcej w [`docs/architecture.md`](./architecture.md).
 
 ---
 

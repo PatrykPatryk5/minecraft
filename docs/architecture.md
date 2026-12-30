@@ -1,6 +1,6 @@
 # Architektura techniczna — Minecraft R3F v4.0.0
 
-Ten dokument opisuje główne podsystemy silnika, wielowątkowe generowanie terenu, kernel WASM v5, priorytetyzację FOV, system LOD oraz warstwę zapisu.
+Ten dokument opisuje główne podsystemy silnika, wielowątkowe generowanie terenu, kernel WASM v9, priorytetyzację FOV, system LOD oraz warstwę zapisu.
 
 ---
 
@@ -14,8 +14,8 @@ Main Thread (React 19 + R3F + Zustand + Rapier)
   ├─ Chunk.tsx           ── mesh tylko gdy inView lub hasPhysics, shadow culling, retry
   └─ workerPool.ts       ── dynamiczna pula workerów (do 12 wątków)
         └─ generation.worker.ts
-              ├─ terrainKernel.wasm (AssemblyScript v5)
-              ├─ mody WASM (API v1–v6)
+              ├─ terrainKernel.wasm (AssemblyScript v9)
+              ├─ mody WASM (API v1–v7)
               ├─ MeshBuilder (typed-array + zero-copy subarray())
               └─ storage.worker.ts (IndexedDB)
 ```
@@ -33,13 +33,13 @@ Main Thread (React 19 + R3F + Zustand + Rapier)
 
 ---
 
-## Kernel WASM v7 (`terrainKernel.wasm`)
+## Kernel WASM v9 (`terrainKernel.wasm`)
 
 Źródło: [`wasm/terrainKernel.ts`](../wasm/terrainKernel.ts) · Wrapper TS: [`src/core/terrainKernel.ts`](../src/core/terrainKernel.ts)  
 Kompilacja: `npm run build:wasm` (`asc wasm/terrainKernel.ts --outFile terrainKernel.wasm --optimize --noAssert --runtime stub`) oraz automatycznie w CI ([`.github/workflows/ci-build-wasm.yml`](../.github/workflows/ci-build-wasm.yml)).
 
-### Najważniejsze eksporty kernela v7
-- `kernelVersion() -> 7`
+### Najważniejsze eksporty kernela v9
+- `kernelVersion() -> 9`
 - `hash2D`, `valueNoise3D`
 - `isCaveKernel`, `isBedrockKernel`, `getOreKernel`, `shouldPlaceTree`
 - `computeHeightBatch` — batchowe obliczanie wysokości kolumn chunka
@@ -51,9 +51,11 @@ Kompilacja: `npm run build:wasm` (`asc wasm/terrainKernel.ts --outFile terrainKe
 - `computeColumnHeightmap()` — heightmapa najwyższych stałych bloków dla dalekiego LOD w jednym przejściu WASM
 - `computeChunkChecksum()` — 32-bitowy hash FNV-1a po wszystkich `65 536` wokselach chunka
 - `countExposedColumns()` — zliczanie kolumn eksponowanych bezpośrednio na powietrze
+- `packBlockIndex(x, y, z)`, `computeLightingLevel(sun, block)`, `computeFallDamage(dist)` (podpięty w `Player.tsx`), `computeArmorReduction(dmg, armor)` (podpięty w `gameStore.ts`), `isFlammableBlock(id)` (podpięty w `worldTick.ts`)
+- `computeMiningTime(hardness, toolTier, efficiencyLevel, isCorrectTool)` oraz `computeExplosionFalloff(distance, power)`
 - `scanLightSourcesInChunk` + `lightIndexBufPtr` — wykrywanie pochodni, latarni, lawy, glowstone itp.
 
-Wszystkie 24 stałe ID bloków w `wasm/terrainKernel.ts` są zsynchronizowane z [`src/core/blockTypes.ts`](../src/core/blockTypes.ts). Status kernela jest dostępny w oknie debugowania F3 (`Kernel: WASM v7 active`).
+Wszystkie 24 stałe ID bloków w `wasm/terrainKernel.ts` są zsynchronizowane z [`src/core/blockTypes.ts`](../src/core/blockTypes.ts). Status kernela jest dostępny w oknie debugowania F3 (`Kernel: WASM v9 active`).
 
 ---
 
@@ -103,9 +105,18 @@ Plik: [`src/core/engineScheduler.ts`](../src/core/engineScheduler.ts)
 
 - Kolejki priorytetów: `high`, `normal`, `low`.
 - Deduplikacja zadań po identyfikatorze (`id`).
-- Wykonywanie przez `requestIdleCallback` (domyślny budżet `DEFAULT_FRAME_BUDGET_MS = 4.0` ms, z fallbackiem `setTimeout`) oraz opcjonalny `flushEngineTasks(budgetMs = 2.0)` ms.
+- Wykonywanie przez `requestIdleCallback` (adaptacyjny budżet `adaptiveBudgetMs` `1.0–8.0 ms`, sterowany na żywo przez plugin `core.fpsGovernor`, z fallbackiem `setTimeout`) oraz opcjonalny `flushEngineTasks(budgetMs = 2.0)` ms.
+- Współbieżne dzielenie dużych zadań: `scheduleChunkedTask()`, telemetria `getSchedulerMetrics()`.
 - Wykorzystywany m.in. przez `reprioritizeForView` w `World.tsx` oraz skanowanie stołów zaklęć w `EnchantingTables.tsx`.
-- Status diagnostyczny widoczny w F3 (`Async: ...`) oraz w `globalThis.__minecraftSchedulerStatus`.
+- Status diagnostyczny widoczny w F3 (`Async: ...`), komendą `/engine` oraz w `globalThis.__minecraftSchedulerStatus`.
+
+---
+
+## System zdarzeń i pluginów (`engineEvents.ts`, `pluginRegistry.ts`, `builtinPlugins.ts`)
+
+- **`engineEvents.ts`**: typowany pub/sub (`world:ready`, `chunk:loaded`, `block:broken`, `block:placed`, `mob:spawned`, `dimension:changed`, `renderer:switched`, `player:damaged`, `player:died`) z zerowym narzutem przy braku subskrybentów.
+- **`pluginRegistry.ts`**: pełny cykl życia pluginów (`init()` → `tick(dt)` → `dispose()`), uruchamiany w `GameCanvas.tsx` przez `EnginePluginTicker`.
+- **`builtinPlugins.ts`**: wbudowane pluginy `core.telemetry` (wyświetlany w F3 oraz pod `/telemetry`) i `core.fpsGovernor` (dynamicznie skalujący budżet `engineScheduler`).
 
 ---
 

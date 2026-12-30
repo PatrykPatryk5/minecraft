@@ -131,6 +131,150 @@ const MOB_MODELS: Record<string, MobModel> = {
         legs: { size: [0.24, 0.48, 0.24], count: 4, spacing: 0.52, color: '#e2e2e2', yOff: 0.0 },
         faceColor: '#222222',
     },
+    fox: {
+        head: { size: [0.42, 0.34, 0.40], color: '#e07228', yOff: 0.52 },
+        body: { size: [0.36, 0.34, 0.72], color: '#d86a24', yOff: 0.40 },
+        legs: { size: [0.12, 0.28, 0.12], count: 4, spacing: 0.24, color: '#2b1e16', yOff: 0.0 },
+        faceColor: '#1e1612',
+    },
+    bee: {
+        head: { size: [0.34, 0.34, 0.22], color: '#262018', yOff: 0.72 },
+        body: { size: [0.42, 0.38, 0.56], color: '#f2c12e', yOff: 0.70 },
+        legs: { size: [0.06, 0.14, 0.06], count: 4, spacing: 0.24, color: '#262018', yOff: 0.42 },
+        faceColor: '#111111',
+    },
+    slime: {
+        head: { size: [0.56, 0.56, 0.56], color: '#46a83a', yOff: 0.48 },
+        body: { size: [0.92, 0.92, 0.92], color: '#6be05a', yOff: 0.46 },
+        legs: { size: [0.01, 0.01, 0.01], count: 2, spacing: 0.01, color: '#46a83a', yOff: 0.0 },
+        faceColor: '#23571d',
+    },
+    rabbit: {
+        head: { size: [0.28, 0.28, 0.28], color: '#cbb08a', yOff: 0.44 },
+        body: { size: [0.30, 0.28, 0.42], color: '#c4a882', yOff: 0.26 },
+        legs: { size: [0.10, 0.16, 0.16], count: 4, spacing: 0.20, color: '#a88c66', yOff: 0.0 },
+        faceColor: '#2a1f18',
+    },
+    axolotl: {
+        head: { size: [0.46, 0.28, 0.30], color: '#f7b2d1', yOff: 0.30 },
+        body: { size: [0.40, 0.22, 0.62], color: '#f29bc1', yOff: 0.22 },
+        legs: { size: [0.10, 0.10, 0.12], count: 4, spacing: 0.28, color: '#e678a8', yOff: 0.0 },
+        faceColor: '#b34176',
+    },
+    panda: {
+        head: { size: [0.58, 0.48, 0.50], color: '#f5f5f5', yOff: 0.92 },
+        body: { size: [0.78, 0.62, 1.10], color: '#ececec', yOff: 0.68 },
+        legs: { size: [0.24, 0.44, 0.24], count: 4, spacing: 0.46, color: '#1c1c1c', yOff: 0.0 },
+        faceColor: '#1a1a1a',
+    },
+    llama: {
+        head: { size: [0.38, 0.44, 0.46], color: '#d8c39e', yOff: 1.56 },
+        body: { size: [0.66, 0.64, 1.06], color: '#cbb48c', yOff: 0.92 },
+        legs: { size: [0.18, 0.72, 0.18], count: 4, spacing: 0.42, color: '#b59d76', yOff: 0.0 },
+        faceColor: '#3a2c20',
+    },
+    turtle: {
+        head: { size: [0.32, 0.24, 0.32], color: '#45a35a', yOff: 0.24 },
+        body: { size: [0.84, 0.34, 0.92], color: '#2f6e3c', yOff: 0.22 },
+        legs: { size: [0.22, 0.10, 0.26], count: 4, spacing: 0.56, color: '#4ab061', yOff: 0.0 },
+        faceColor: '#1b3d22',
+    },
+    goat: {
+        head: { size: [0.34, 0.36, 0.46], color: '#ece8df', yOff: 1.02 },
+        body: { size: [0.56, 0.52, 0.96], color: '#e4dfd3', yOff: 0.70 },
+        legs: { size: [0.16, 0.48, 0.16], count: 4, spacing: 0.36, color: '#d2ccc0', yOff: 0.0 },
+        faceColor: '#2c2924',
+    },
+    horse: {
+        head: { size: [0.36, 0.42, 0.56], color: '#8f5f3a', yOff: 1.48 },
+        body: { size: [0.64, 0.62, 1.38], color: '#7c5130', yOff: 0.90 },
+        legs: { size: [0.18, 0.78, 0.18], count: 4, spacing: 0.48, color: '#4d321e', yOff: 0.0 },
+        faceColor: '#2c1c10',
+    },
+    camel: {
+        head: { size: [0.40, 0.42, 0.58], color: '#cca466', yOff: 1.92 },
+        body: { size: [0.76, 0.72, 1.48], color: '#be9556', yOff: 1.12 },
+        legs: { size: [0.22, 0.96, 0.22], count: 4, spacing: 0.54, color: '#a88147', yOff: 0.0 },
+        faceColor: '#3a2b18',
+    },
+    frog: {
+        head: { size: [0.42, 0.22, 0.40], color: '#c4833e', yOff: 0.26 },
+        body: { size: [0.44, 0.24, 0.46], color: '#b57634', yOff: 0.16 },
+        legs: { size: [0.14, 0.10, 0.18], count: 4, spacing: 0.34, color: '#9c6228', yOff: 0.0 },
+        faceColor: '#36210c',
+    },
+    dolphin: {
+        head: { size: [0.36, 0.32, 0.48], color: '#86a6c2', yOff: 0.46 },
+        body: { size: [0.44, 0.38, 1.24], color: '#7c9cb8', yOff: 0.44 },
+        legs: { size: [0.14, 0.08, 0.26], count: 2, spacing: 0.50, color: '#6b8aa6', yOff: 0.30 },
+        faceColor: '#dce6f0',
+    },
+    mooshroom: {
+        head: { size: [0.46, 0.46, 0.46], color: '#a32c2c', yOff: 1.10 },
+        body: { size: [0.72, 0.64, 1.16], color: '#962626', yOff: 0.80 },
+        legs: { size: [0.20, 0.52, 0.20], count: 4, spacing: 0.42, color: '#7c1f1f', yOff: 0.0 },
+        faceColor: '#e8e0d8',
+    },
+    parrot: {
+        head: { size: [0.26, 0.26, 0.26], color: '#e03e2f', yOff: 0.64 },
+        body: { size: [0.28, 0.42, 0.26], color: '#2b6cd4', yOff: 0.40 },
+        legs: { size: [0.06, 0.16, 0.06], count: 2, spacing: 0.12, color: '#5c5c5c', yOff: 0.0 },
+        faceColor: '#f2c12e',
+    },
+    cat: {
+        head: { size: [0.34, 0.28, 0.32], color: '#d9a45b', yOff: 0.46 },
+        body: { size: [0.32, 0.28, 0.68], color: '#cf974c', yOff: 0.36 },
+        legs: { size: [0.10, 0.26, 0.10], count: 4, spacing: 0.22, color: '#b8823c', yOff: 0.0 },
+        faceColor: '#f0e6d2',
+    },
+    squid: {
+        head: { size: [0.56, 0.64, 0.56], color: '#2b4a6f', yOff: 0.72 },
+        body: { size: [0.46, 0.36, 0.46], color: '#1f3957', yOff: 0.36 },
+        legs: { size: [0.10, 0.38, 0.10], count: 4, spacing: 0.28, color: '#192f47', yOff: 0.0 },
+        faceColor: '#f0f4f8',
+    },
+    bat: {
+        head: { size: [0.28, 0.26, 0.24], color: '#4c3e32', yOff: 1.05 },
+        body: { size: [0.30, 0.36, 0.22], color: '#3b3026', yOff: 0.85 },
+        legs: { size: [0.22, 0.12, 0.06], count: 2, spacing: 0.46, color: '#292018', yOff: 0.88 },
+        faceColor: '#1f1812',
+    },
+    ocelot: {
+        head: { size: [0.34, 0.28, 0.32], color: '#d8a64e', yOff: 0.48 },
+        body: { size: [0.32, 0.28, 0.70], color: '#c9973e', yOff: 0.38 },
+        legs: { size: [0.10, 0.28, 0.10], count: 4, spacing: 0.24, color: '#b58430', yOff: 0.0 },
+        faceColor: '#2d2214',
+    },
+    husk: {
+        head: { size: [0.5, 0.5, 0.5], color: '#9c8a66', yOff: 1.55 },
+        body: { size: [0.5, 0.75, 0.28], color: '#7a6c50', yOff: 0.95 },
+        legs: { size: [0.22, 0.7, 0.22], count: 2, spacing: 0.26, color: '#61543d', yOff: 0.0 },
+        faceColor: '#241e14',
+    },
+    stray: {
+        head: { size: [0.48, 0.48, 0.48], color: '#a8b8c2', yOff: 1.55 },
+        body: { size: [0.44, 0.72, 0.24], color: '#4c5f6e', yOff: 0.95 },
+        legs: { size: [0.18, 0.72, 0.18], count: 2, spacing: 0.26, color: '#394854', yOff: 0.0 },
+        faceColor: '#18242e',
+    },
+    phantom: {
+        head: { size: [0.44, 0.26, 0.36], color: '#394661', yOff: 1.35 },
+        body: { size: [0.68, 0.24, 0.92], color: '#2b364d', yOff: 1.32 },
+        legs: { size: [0.52, 0.08, 0.36], count: 2, spacing: 0.88, color: '#1e2738', yOff: 1.28 },
+        faceColor: '#111621',
+    },
+    allay: {
+        head: { size: [0.36, 0.36, 0.36], color: '#6fd6fa', yOff: 1.15 },
+        body: { size: [0.28, 0.40, 0.22], color: '#46b5e0', yOff: 0.78 },
+        legs: { size: [0.26, 0.16, 0.06], count: 2, spacing: 0.42, color: '#9ee8ff', yOff: 0.85 },
+        faceColor: '#1c6d8f',
+    },
+    warden: {
+        head: { size: [0.82, 0.62, 0.56], color: '#14333d', yOff: 2.38 },
+        body: { size: [1.05, 1.22, 0.62], color: '#0d262e', yOff: 1.52 },
+        legs: { size: [0.36, 0.92, 0.36], count: 2, spacing: 0.58, color: '#0a1e24', yOff: 0.0 },
+        faceColor: '#09181d',
+    },
 };
 
 // Shared geometry cache
@@ -210,6 +354,88 @@ function getFaceTexture(type: string, accent: string): THREE.CanvasTexture {
     } else if (type === 'polar_bear') {
         pixel(3, 4, dark, 2, 2); pixel(11, 4, dark, 2, 2);
         pixel(5, 8, '#dcdcdc', 6, 5); pixel(6, 9, dark, 4, 2); // snout + nose
+    } else if (type === 'fox') {
+        pixel(0, 10, '#f7f4f0', 16, 6); // white cheeks
+        pixel(2, 5, dark, 3, 2); pixel(11, 5, dark, 3, 2); // cute sharp eyes
+        pixel(6, 10, '#1e1612', 4, 3); // black nose
+    } else if (type === 'bee') {
+        pixel(2, 4, '#5ec7f2', 3, 4); pixel(11, 4, '#5ec7f2', 3, 4); // bright cyan eyes
+        pixel(3, 5, '#0b0a09', 1, 2); pixel(12, 5, '#0b0a09', 1, 2); // pupils
+        pixel(5, 11, '#262018', 6, 2); // smile/mandibles
+    } else if (type === 'slime') {
+        pixel(3, 4, '#1b3e16', 3, 3); pixel(10, 4, '#1b3e16', 3, 3); // square slime eyes
+        pixel(6, 10, '#1b3e16', 3, 2); // tiny square mouth
+    } else if (type === 'rabbit') {
+        pixel(3, 5, '#1e1612', 2, 2); pixel(11, 5, '#1e1612', 2, 2); // dark eyes
+        pixel(7, 9, '#d9888c', 2, 2); // pink bunny nose
+    } else if (type === 'axolotl') {
+        pixel(0, 3, '#e04f92', 2, 8); pixel(14, 3, '#e04f92', 2, 8); // cute side gills
+        pixel(4, 6, '#1a0f18', 2, 2); pixel(10, 6, '#1a0f18', 2, 2); // dot eyes
+        pixel(6, 10, '#c45184', 4, 1); // tiny smile
+    } else if (type === 'panda') {
+        pixel(2, 4, '#1a1a1a', 4, 4); pixel(10, 4, '#1a1a1a', 4, 4); // black eye patches
+        pixel(3, 5, '#ffffff', 1, 1); pixel(11, 5, '#ffffff', 1, 1); // eye glint
+        pixel(6, 9, '#1a1a1a', 4, 3); // black snout
+    } else if (type === 'llama') {
+        pixel(3, 4, '#241a12', 2, 2); pixel(11, 4, '#241a12', 2, 2);
+        pixel(5, 8, '#a68c64', 6, 5); pixel(6, 9, '#241a12', 4, 2);
+    } else if (type === 'turtle') {
+        pixel(2, 5, '#182b1c', 3, 2); pixel(11, 5, '#182b1c', 3, 2);
+        pixel(6, 10, '#2a5934', 4, 2);
+    } else if (type === 'goat') {
+        pixel(3, 4, '#1a1814', 2, 2); pixel(11, 4, '#1a1814', 2, 2); // horizontal goat eyes
+        pixel(5, 9, '#b8b2a6', 6, 4); pixel(6, 11, '#2c2924', 4, 2); // muzzle + beard
+    } else if (type === 'horse') {
+        pixel(3, 4, '#1c120b', 2, 3); pixel(11, 4, '#1c120b', 2, 3);
+        pixel(6, 2, '#f0eadf', 4, 7); // classic blaze stripe
+        pixel(5, 10, '#3e2918', 6, 4);
+    } else if (type === 'camel') {
+        pixel(2, 5, '#1f160c', 3, 2); pixel(11, 5, '#1f160c', 3, 2);
+        pixel(5, 9, '#9e7840', 6, 4); pixel(6, 10, '#2e2012', 4, 2);
+    } else if (type === 'frog') {
+        pixel(2, 1, '#f0d8a0', 4, 3); pixel(10, 1, '#f0d8a0', 4, 3); // bulging frog eyes
+        pixel(3, 2, '#1c1208', 2, 1); pixel(11, 2, '#1c1208', 2, 1);
+        pixel(4, 10, '#e8cfa0', 8, 2); // throat sac
+    } else if (type === 'dolphin') {
+        pixel(3, 4, '#1b2630', 2, 2); pixel(11, 4, '#1b2630', 2, 2);
+        pixel(5, 10, '#d8e4ef', 6, 3); // pale belly snout
+    } else if (type === 'mooshroom') {
+        pixel(2, 5, '#111111', 2, 2); pixel(12, 5, '#111111', 2, 2); // black eyes
+        pixel(5, 9, '#d9cfc5', 6, 4); pixel(6, 10, '#2a2220', 4, 2); // cow snout
+        pixel(2, 1, '#f2ede6', 3, 2); pixel(11, 2, '#f2ede6', 2, 2); // mushroom spots
+    } else if (type === 'parrot') {
+        pixel(3, 5, '#111111', 2, 2); pixel(11, 5, '#111111', 2, 2); // eyes
+        pixel(6, 7, '#f2c12e', 4, 3); pixel(7, 9, '#2b2b2b', 2, 2); // yellow beak
+    } else if (type === 'cat') {
+        pixel(2, 5, '#3fd158', 3, 2); pixel(11, 5, '#3fd158', 3, 2); // emerald cat eyes
+        pixel(6, 9, '#e08b91', 4, 2); // pink nose
+        pixel(1, 10, '#f2eadf', 3, 1); pixel(12, 10, '#f2eadf', 3, 1); // whiskers
+    } else if (type === 'squid') {
+        pixel(2, 7, '#f5f8fc', 4, 4); pixel(10, 7, '#f5f8fc', 4, 4);
+        pixel(3, 8, '#0c131d', 2, 2); pixel(11, 8, '#0c131d', 2, 2);
+    } else if (type === 'bat') {
+        pixel(3, 5, '#0f0b08', 2, 2); pixel(11, 5, '#0f0b08', 2, 2);
+        pixel(6, 9, '#f2ede6', 1, 2); pixel(9, 9, '#f2ede6', 1, 2); // tiny fangs
+    } else if (type === 'ocelot') {
+        pixel(2, 5, '#5ad45a', 3, 2); pixel(11, 5, '#5ad45a', 3, 2);
+        pixel(6, 9, '#e08b91', 4, 2);
+    } else if (type === 'husk') {
+        pixel(3, 5, '#1d170f', 3, 2); pixel(10, 5, '#1d170f', 3, 2);
+        pixel(5, 10, '#4f4330', 6, 2);
+    } else if (type === 'stray') {
+        pixel(3, 5, '#d8f4ff', 3, 2); pixel(10, 5, '#d8f4ff', 3, 2); // glowing frost eyes
+        pixel(5, 10, '#121c24', 6, 2);
+    } else if (type === 'phantom') {
+        pixel(2, 6, '#39ff5a', 4, 2); pixel(10, 6, '#39ff5a', 4, 2); // eerie green eyes
+        pixel(5, 10, '#0f141d', 6, 2);
+    } else if (type === 'allay') {
+        pixel(3, 6, '#d9f8ff', 2, 3); pixel(11, 6, '#d9f8ff', 2, 3); // bright spirit eyes
+        pixel(6, 11, '#2691b8', 4, 1);
+    } else if (type === 'warden') {
+        // Blind sculk horns/sensors + glowing chest accents on face texture
+        pixel(1, 3, '#31d2d9', 2, 5); pixel(13, 3, '#31d2d9', 2, 5);
+        pixel(4, 9, '#0a1e24', 8, 3);
+        pixel(5, 10, '#1f9ba3', 6, 1);
     } else {
         // Humanoid faces and farm animal eyes.
         pixel(3, 5, type === 'zombie' ? '#20291b' : dark, 3, 3);
@@ -294,6 +520,78 @@ function getSkinTexture(type: string, part: string, baseColor: string): THREE.Ca
         } else if (type === 'polar_bear') {
             // Dense soft Arctic fur
             shade = 0.88 + (random() - 0.5) * 0.16;
+        } else if (type === 'fox') {
+            // Rich orange fur with warm mottled grain
+            shade = 0.90 + (random() - 0.5) * 0.24;
+        } else if (type === 'bee') {
+            // Iconic black & golden stripes
+            shade = y % 4 < 2 ? 0.22 : 1.05;
+        } else if (type === 'slime') {
+            // Translucent jelly mottling
+            shade = 0.85 + (random() - 0.5) * 0.25;
+        } else if (type === 'rabbit') {
+            // Soft sandy fur
+            shade = 0.92 + (random() - 0.5) * 0.18;
+        } else if (type === 'axolotl') {
+            // Smooth pastel pink skin
+            shade = 0.96 + (random() - 0.5) * 0.12;
+        } else if (type === 'panda') {
+            // Iconic black shoulder band across white coat
+            shade = y >= 5 && y <= 9 ? 0.18 : 0.96;
+        } else if (type === 'llama') {
+            // Woven wool fleece texture
+            shade = 0.88 + (random() - 0.5) * 0.20;
+        } else if (type === 'turtle') {
+            // Hex-like dark shell pattern
+            shade = ((x + y) % 5 === 0) ? 0.65 : 0.96;
+        } else if (type === 'goat') {
+            // Crisp mountain fleece
+            shade = 0.92 + (random() - 0.5) * 0.14;
+        } else if (type === 'horse') {
+            // Sleek chestnut coat
+            shade = 0.88 + (random() - 0.5) * 0.18;
+        } else if (type === 'camel') {
+            // Warm desert hide
+            shade = 0.90 + (random() - 0.5) * 0.18;
+        } else if (type === 'frog') {
+            // Spotted warm-biome amphibian skin
+            shade = (x + y * 3) % 7 === 0 ? 0.72 : 0.96;
+        } else if (type === 'dolphin') {
+            // Sleek silver-blue aquatic gradient
+            shade = 0.90 + (y / 16) * 0.14;
+        } else if (type === 'mooshroom') {
+            // Red mushroom cow hide with pale speckles
+            shade = ((x + y * 5) % 11 === 0) ? 1.25 : 0.90;
+        } else if (type === 'parrot') {
+            // Vibrant tropical feather bands
+            shade = y < 6 ? 1.05 : y < 11 ? 0.85 : 0.72;
+        } else if (type === 'cat') {
+            // Soft tabby stripes
+            shade = x % 4 === 0 ? 0.78 : 0.96;
+        } else if (type === 'squid') {
+            // Deep oceanic dappled mantle
+            shade = 0.84 + (random() - 0.5) * 0.22;
+        } else if (type === 'bat') {
+            // Dark cave fur
+            shade = 0.72 + (random() - 0.5) * 0.16;
+        } else if (type === 'ocelot') {
+            // Golden jungle spots
+            shade = ((x + y * 3) % 6 === 0) ? 0.55 : 1.02;
+        } else if (type === 'husk') {
+            // Dry desert bandage wraps
+            shade = y % 3 === 0 ? 0.80 : 0.96;
+        } else if (type === 'stray') {
+            // Tattered icy cloak
+            shade = (x + y) % 4 === 0 ? 0.72 : 1.02;
+        } else if (type === 'phantom') {
+            // Skeletal midnight membrane
+            shade = (x % 4 === 0) ? 1.18 : 0.78 + (random() - 0.5) * 0.14;
+        } else if (type === 'allay') {
+            // Ethereal sky-blue shimmer
+            shade = 0.96 + (random() - 0.5) * 0.18;
+        } else if (type === 'warden') {
+            // Deep sculk veins with subtle cyan glow spots
+            shade = ((x * 5 + y * 3) % 11 === 0) ? 1.55 : 0.72 + (random() - 0.5) * 0.15;
         }
 
         ctx.fillStyle = `rgb(${Math.min(255, Math.max(0, Math.round(base.r * 255 * shade)))},${Math.min(255, Math.max(0, Math.round(base.g * 255 * shade)))},${Math.min(255, Math.max(0, Math.round(base.b * 255 * shade)))})`;

@@ -7,7 +7,7 @@
  */
 
 export function kernelVersion(): i32 {
-    return 7;
+    return 9;
 }
 
 export function hash2D(x: i32, z: i32, seed: i32): u32 {
@@ -191,6 +191,18 @@ export function getOreKernel(x: i32, y: i32, z: i32, seed: i32): i32 {
  * Returns 1 if a tree should spawn at (wx, wz).
  */
 export function shouldPlaceTree(wx: i32, wz: i32, biome: i32, seed: i32, densityOffset: f64): i32 {
+    // Limit tree candidates to one deterministic position per 8x8 area. The
+    // previous per-column noise check allowed many overlapping 5x5 canopies.
+    const chunkX = <i32>Math.floor(<f64>wx / 16.0);
+    const chunkZ = <i32>Math.floor(<f64>wz / 16.0);
+    const localX = wx - chunkX * 16;
+    const localZ = wz - chunkZ * 16;
+    const slotX = localX >> 3;
+    const slotZ = localZ >> 3;
+    const slotHash = hash2D(chunkX * 2 + slotX, chunkZ * 2 + slotZ, seed);
+    if (localX !== slotX * 8 + 3 + <i32>(slotHash & 1) ||
+        localZ !== slotZ * 8 + 3 + <i32>((slotHash >> 1) & 1)) return 0;
+
     let threshold: f64;
     switch (biome) {
         case 6: threshold = 0.15; break; // jungle
@@ -440,6 +452,90 @@ export function countExposedColumns(): i32 {
         }
     }
     return exposed;
+}
+
+/**
+ * Pack local chunk coordinates (0..15, 0..255, 0..15) into the flat Uint16Array voxel index.
+ */
+export function packBlockIndex(x: i32, y: i32, z: i32): i32 {
+    return (y << 8) | (z << 4) | x;
+}
+
+/**
+ * Combined Minecraft light level from sky light and block light (0..15).
+ */
+export function computeLightingLevel(sunlight: i32, blockLight: i32): i32 {
+    const m = sunlight > blockLight ? sunlight : blockLight;
+    if (m < 0) return 0;
+    return m > 15 ? 15 : m;
+}
+
+/**
+ * Authentic Minecraft Java fall damage: max(0, ceil(fallDistance - 3)).
+ */
+export function computeFallDamage(fallDistance: f64): i32 {
+    const excess = fallDistance - 3.0;
+    if (excess <= 0.0) return 0;
+    return <i32>Math.ceil(excess);
+}
+
+/**
+ * Authentic Minecraft armor damage reduction (simplified classic curve capped at 80%).
+ */
+export function computeArmorReduction(damage: f64, armorPoints: i32): f64 {
+    if (damage <= 0.0) return 0.0;
+    const clampedArmor = armorPoints < 0 ? 0 : armorPoints > 20 ? 20 : armorPoints;
+    const reduction = (<f64>clampedArmor) * 0.04;
+    return damage * (1.0 - reduction);
+}
+
+/**
+ * Authentic Minecraft mining time calculation (seconds) in WASM.
+ * Tool tier: 0=hand, 1=wood, 2=stone, 3=iron, 4=diamond, 5=netherite, 6=gold.
+ */
+export function computeMiningTime(hardness: f64, toolTier: i32, efficiencyLevel: i32, isCorrectTool: i32): f64 {
+    if (hardness < 0.0) return 1e9; // unbreakable (bedrock)
+    if (hardness === 0.0) return 0.0;
+    let speed = 1.0;
+    if (isCorrectTool === 1) {
+        switch (toolTier) {
+            case 1: speed = 2.0; break;
+            case 2: speed = 4.0; break;
+            case 3: speed = 6.0; break;
+            case 4: speed = 8.0; break;
+            case 5: speed = 9.0; break;
+            case 6: speed = 12.0; break;
+            default: speed = 1.0; break;
+        }
+        if (efficiencyLevel > 0) {
+            const eff = efficiencyLevel > 5 ? 5 : efficiencyLevel;
+            speed += <f64>(eff * eff + 1);
+        }
+    }
+    const divisor = isCorrectTool === 1 ? 30.0 : 100.0;
+    return (hardness * divisor) / speed / 20.0;
+}
+
+/**
+ * Authentic Minecraft-style explosion damage falloff based on distance and blast power.
+ */
+export function computeExplosionFalloff(distance: f64, power: f64): f64 {
+    if (power <= 0.0) return 0.0;
+    const radius = power * 2.0;
+    if (distance >= radius) return 0.0;
+    const impact = 1.0 - distance / radius;
+    return (impact * impact + impact) * 3.5 * power + 1.0;
+}
+
+/**
+ * Fast WASM flammability check matching common wooden/leaf/wool/hay blocks.
+ */
+export function isFlammableBlock(id: i32): i32 {
+    const b = id & 0x0FFF;
+    // Planks(4), OakLog(17), Leaves(18), Wool(35..41), Bookshelf(47), HayBale, Spruce, Birch, Cherry, Mangrove
+    if (b === 4 || b === 17 || b === 18 || b === 47 || b === 64 || b === 85) return 1;
+    if (b >= 35 && b <= 41) return 1;
+    return 0;
 }
 
 /**

@@ -146,7 +146,7 @@ const ModsScreen: React.FC = () => {
                     {busy ? `⏳ ${t('mods.processing')}` : `📦 ${t('mods.install')}`}
                 </button>
                 <button className="mc-btn" disabled={busy} onClick={() => downloadJson('example-mod.json', createModManifestTemplate())}>
-                    📄 Szablon JSON (API v6)
+                    📄 Szablon JSON (API v7)
                 </button>
                 <input
                     ref={fileInput}

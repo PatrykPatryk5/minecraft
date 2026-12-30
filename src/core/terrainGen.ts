@@ -143,6 +143,24 @@ function hashString(value: string): number {
     return hash >>> 0;
 }
 
+function treeSlotHash(x: number, z: number, seed: number): number {
+    let hash = (Math.imul(x, 374761393) + Math.imul(z, 668265263) + Math.imul(seed, 1442695041)) >>> 0;
+    hash = Math.imul(hash ^ (hash >>> 13), 1274126177) >>> 0;
+    return (hash ^ (hash >>> 16)) >>> 0;
+}
+
+function isTreeSlotCandidate(wx: number, wz: number): boolean {
+    const chunkX = Math.floor(wx / CHUNK_SIZE);
+    const chunkZ = Math.floor(wz / CHUNK_SIZE);
+    const localX = wx - chunkX * CHUNK_SIZE;
+    const localZ = wz - chunkZ * CHUNK_SIZE;
+    const slotX = localX >> 3;
+    const slotZ = localZ >> 3;
+    const slotHash = treeSlotHash(chunkX * 2 + slotX, chunkZ * 2 + slotZ, currentSeed);
+    return localX === slotX * 8 + 3 + (slotHash & 1) &&
+        localZ === slotZ * 8 + 3 + ((slotHash >>> 1) & 1);
+}
+
 export function getBiome(x: number, z: number): Biome | `mod:${string}` {
     const temp = octave2D(x + 5000, z + 5000, 2, 0.5, 0.003);
     const moist = octave2D(x + 10000, z + 10000, 2, 0.5, 0.004);
@@ -177,34 +195,61 @@ function applyModBiome(x: number, z: number, biome: Biome): Biome | `mod:${strin
     return biome;
 }
 
+// Deterministic Minecraft-style region grid placement: guarantees at most ONE
+// structure per `regionSize x regionSize` chunk region, eliminating clusters.
+function regionHash(rx: number, rz: number, salt: number): number {
+    let h = Math.imul(rx, 374761393) ^ Math.imul(rz, 668265263) ^ Math.imul(salt, 1442695041) ^ Math.imul(currentSeed, 2246822519);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return (h ^ (h >>> 16)) >>> 0;
+}
+
+function isStructureRegionChunk(cx: number, cz: number, regionSize: number, salt: number, chance: number): boolean {
+    const rx = Math.floor(cx / regionSize);
+    const rz = Math.floor(cz / regionSize);
+    const h = regionHash(rx, rz, salt);
+    if (((h >>> 16) / 65536) > chance) return false;
+    const tx = rx * regionSize + (h % regionSize);
+    const tz = rz * regionSize + ((h >>> 8) % regionSize);
+    return cx === tx && cz === tz;
+}
+
 // ─── Terrain Height ──────────────────────────────────────
 function getHeight(x: number, z: number, biome: Biome | `mod:${string}` = getBiome(x, z), heightOffset = 0): number {
     const modBiome = biome.startsWith('mod:') ? getModBiomeDefinition(biome.slice(4)) : undefined;
     const baseBiome = modBiome?.baseBiome ?? biome as Biome;
-    const cont = octave2D(x, z, 5, 0.5, 0.005);   // Reduced from 6 octaves
-    const detail = octave2D(x + 1000, z + 1000, 3, 0.5, 0.02); // Reduced from 4
-    const mountain = baseBiome === 'mountains' ? Math.abs(octave2D(x, z, 2, 0.6, 0.01)) : 0;
+    const cont = octave2D(x, z, 5, 0.5, 0.005);
+    const detail = octave2D(x + 1000, z + 1000, 3, 0.5, 0.02);
+    const erosion = octave2D(x - 2400, z + 1800, 3, 0.5, 0.0032);
+    const weirdness = octave2D(x + 4100, z - 3200, 2, 0.5, 0.0045);
+    const ridge = 1 - Math.abs(octave2D(x + 800, z - 800, 2, 0.55, 0.008));
+    const mountain = baseBiome === 'mountains'
+        ? Math.max(0, ridge * ridge * 1.15 - 0.15) * (0.7 + Math.max(0, erosion) * 0.6)
+        : 0;
+    // Gentle valley/river channel carving when weirdness crosses near 0 on inland biomes
+    const riverCarve = (baseBiome === 'plains' || baseBiome === 'forest' || baseBiome === 'taiga') && Math.abs(weirdness) < 0.045
+        ? -(1 - Math.abs(weirdness) / 0.045) * 4.5
+        : 0;
     if (terrainHeightKernel) {
         return terrainHeightKernel(BASE_BIOMES.indexOf(baseBiome), cont, detail, mountain,
-            (modBiome?.heightOffset ?? 0) + heightOffset);
+            Math.round((modBiome?.heightOffset ?? 0) + heightOffset + riverCarve));
     }
 
     let h: number;
     switch (baseBiome) {
-        case 'mountains': h = 70 + cont * 45 + detail * 12 + mountain * 25; break;
-        case 'desert': h = 63 + cont * 8 + detail * 3; break;
-        case 'snowy': h = 66 + cont * 20 + detail * 8; break;
-        case 'forest': h = 64 + cont * 15 + detail * 6; break;
+        case 'mountains': h = 72 + cont * 44 + detail * 12 + mountain * 34; break;
+        case 'desert': h = 63 + cont * 8 + detail * 3 + Math.max(0, weirdness) * 4; break;
+        case 'snowy': h = 66 + cont * 20 + detail * 8 + ridge * 6; break;
+        case 'forest': h = 64 + cont * 15 + detail * 6 + erosion * 4; break;
         case 'swamp': h = 61 + cont * 4 + detail * 2; break;
         case 'mangrove_swamp': h = 61 + cont * 3 + detail * 2; break;
-        case 'cherry_grove': h = 68 + cont * 18 + detail * 8; break;
+        case 'cherry_grove': h = 68 + cont * 18 + detail * 8 + ridge * 5; break;
         case 'beach': h = 61 + cont * 4 + detail * 2; break;
         case 'ocean': h = 50 + cont * 12 + detail * 3; break;
-        case 'jungle': h = 66 + cont * 16 + detail * 7; break;
+        case 'jungle': h = 66 + cont * 16 + detail * 7 + erosion * 4; break;
         case 'taiga': h = 65 + cont * 18 + detail * 7; break;
-        default: h = 64 + cont * 10 + detail * 4; break;
+        default: h = 64 + cont * 10 + detail * 4 + erosion * 3; break;
     }
-    return Math.max(1, Math.min(200, h + (modBiome?.heightOffset ?? 0) + heightOffset)) | 0;
+    return Math.max(1, Math.min(200, h + riverCarve + (modBiome?.heightOffset ?? 0) + heightOffset)) | 0;
 }
 
 // ─── Caves ───────────────────────────────────────────────
@@ -479,7 +524,7 @@ export function generateChunk(
                 const densityOffset = treeDensityOffset
                     ? treeDensityOffset(wx, wz, BASE_BIOMES.indexOf(baseBiome)) / 1000
                     : 0;
-                const spawnTree = shouldPlaceTreeKernelFn
+                const spawnTree = isTreeSlotCandidate(wx, wz) && (shouldPlaceTreeKernelFn
                     ? shouldPlaceTreeKernelFn(wx, wz, BASE_BIOMES.indexOf(baseBiome), currentSeed, densityOffset)
                     : (() => {
                         const tn = n2(wx * 0.5, wz * 0.5);
@@ -495,7 +540,7 @@ export function generateChunk(
                         }
                         threshold = Math.max(-1, Math.min(1, threshold + densityOffset));
                         return tn > threshold;
-                    })();
+                    })());
                 if (spawnTree) trees.push({ x: lx, y: h + 1, z: lz, biome: baseBiome, treeStyle: modBiome?.treeStyle });
             }
         }
@@ -550,9 +595,9 @@ export function generateChunk(
         blocks[blockIndex(px, py + 1, pz)] = BlockType.CHEST;
     }
 
-    // Minecraft Villages (Plains / Desert cottages with hay bales, gravel paths, glass, chests & lanterns)
-    const vn = n2(cx * 0.41 + 91.3, cz * 0.41 - 47.7);
-    if (vn > 0.78) {
+    // Minecraft Villages (expanded compound: cottage, crossroads path, well, lamp post & hay farm)
+    const isVillageChunk = isStructureRegionChunk(cx, cz, 11, 101, 0.78);
+    if (isVillageChunk) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -627,13 +672,74 @@ export function generateChunk(
                     blocks[blockIndex(12, groundY + 1, 10)] = BlockType.HAY_BALE;
                     blocks[blockIndex(12, groundY + 1, 11)] = BlockType.HAY_BALE;
                 }
+
+                // Crossroads gravel/sandstone path connecting village plot
+                const pathMat = isDesert ? BlockType.SANDSTONE : BlockType.GRAVEL;
+                for (let lz = 12; lz <= 15; lz++) {
+                    blocks[blockIndex(8, groundY, lz)] = pathMat;
+                    blocks[blockIndex(7, groundY, lz)] = pathMat;
+                }
+                for (let lx = 0; lx <= 15; lx++) {
+                    blocks[blockIndex(lx, groundY, 13)] = pathMat;
+                    blocks[blockIndex(lx, groundY, 14)] = pathMat;
+                }
+
+                // Village street lamp post (fence + glowing lantern)
+                const lampX = 5;
+                const lampZ = 12;
+                for (let y = groundY + 1; y <= groundY + 3; y++) {
+                    blocks[blockIndex(lampX, y, lampZ)] = BlockType.FENCE_OAK;
+                }
+                blocks[blockIndex(lampX, groundY + 4, lampZ)] = BlockType.LANTERN;
+
+                // Mini village well in the front corner (water basin + pillars + canopy)
+                for (let dx = 0; dx <= 2; dx++) {
+                    for (let dz = 0; dz <= 2; dz++) {
+                        const wx = 1 + dx;
+                        const wz = 1 + dz;
+                        const isEdge = dx === 0 || dx === 2 || dz === 0 || dz === 2;
+                        if (isEdge) {
+                            blocks[blockIndex(wx, groundY, wz)] = floorMat;
+                            blocks[blockIndex(wx, groundY + 1, wz)] = floorMat;
+                        } else {
+                            blocks[blockIndex(wx, groundY, wz)] = BlockType.WATER;
+                            blocks[blockIndex(wx, groundY + 1, wz)] = BlockType.AIR;
+                        }
+                        blocks[blockIndex(wx, groundY + 4, wz)] = roofMat;
+                    }
+                }
+                blocks[blockIndex(1, groundY + 2, 1)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(1, groundY + 3, 1)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(3, groundY + 2, 1)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(3, groundY + 3, 1)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(1, groundY + 2, 3)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(1, groundY + 3, 3)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(3, groundY + 2, 3)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(3, groundY + 3, 3)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(2, groundY + 3, 2)] = BlockType.LANTERN;
+
+                // Secondary village farm patch on farmer variant (50% of villages)
+                if ((regionHash(cx, cz, 777) & 1) === 1 && !isDesert) {
+                    for (let lx = 10; lx <= 14; lx++) {
+                        blocks[blockIndex(lx, groundY, 15)] = BlockType.OAK_LOG;
+                        for (let lz = 11; lz <= 14; lz++) {
+                            if (lx === 12) {
+                                blocks[blockIndex(lx, groundY, lz)] = BlockType.WATER;
+                            } else {
+                                blocks[blockIndex(lx, groundY, lz)] = BlockType.FARMLAND;
+                                blocks[blockIndex(lx, groundY + 1, lz)] = BlockType.WHEAT;
+                            }
+                        }
+                    }
+                    blocks[blockIndex(12, groundY + 1, 15)] = BlockType.HAY_BALE;
+                }
             }
         }
     }
 
-    // Desert Pyramid (hollow sandstone pyramid with treasure chest & gold accent)
-    const pn = n2(cx * 0.37 - 123.4, cz * 0.37 + 88.2);
-    if (pn > 0.86) {
+    // Desert Pyramid (rare region-spaced sandstone pyramid with treasure chest & gold accent)
+    const isPyramidChunk = isStructureRegionChunk(cx, cz, 14, 202, 0.65);
+    if (isPyramidChunk) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -664,9 +770,8 @@ export function generateChunk(
         }
     }
 
-    // Ruined Nether Portal (obsidian frame, gold block, netherrack floor)
-    const rn = n2(cx * 0.53 + 211.7, cz * 0.53 - 157.3);
-    if (rn > 0.88 && vn <= 0.78) {
+    // Ruined Nether Portal (rare region-spaced obsidian frame, gold block, netherrack floor)
+    if (isStructureRegionChunk(cx, cz, 14, 303, 0.45) && !isVillageChunk) {
         const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
         if (baseY > SEA_LEVEL + 1 && baseY < 110) {
             for (let dx = -2; dx <= 2; dx++) {
@@ -690,9 +795,8 @@ export function generateChunk(
         }
     }
 
-    // Snow Igloo (snow dome with doorway, lantern & chest)
-    const ig = n2(cx * 0.44 - 55.1, cz * 0.44 + 131.9);
-    if (ig > 0.84) {
+    // Snow Igloo (rare region-spaced snow dome with doorway, lantern & chest)
+    if (isStructureRegionChunk(cx, cz, 13, 404, 0.60)) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -719,9 +823,8 @@ export function generateChunk(
         }
     }
 
-    // Swamp Witch Hut (wooden cabin on oak-log stilts above swamp water)
-    const wh = n2(cx * 0.47 + 77.3, cz * 0.47 + 44.6);
-    if (wh > 0.83) {
+    // Swamp Witch Hut (GENUINELY RARE: at most 1 per 18x18 chunk region, 55% roll)
+    if (isStructureRegionChunk(cx, cz, 18, 505, 0.55)) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -761,9 +864,8 @@ export function generateChunk(
         }
     }
 
-    // Jungle Temple (mossy cobblestone shrine with gold/emerald treasure & chest)
-    const jt = n2(cx * 0.42 + 161.2, cz * 0.42 - 93.8);
-    if (jt > 0.85) {
+    // Jungle Temple (rare region-spaced mossy cobblestone shrine with gold/emerald treasure & chest)
+    if (isStructureRegionChunk(cx, cz, 15, 606, 0.60)) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -792,9 +894,8 @@ export function generateChunk(
         }
     }
 
-    // Lookout Watchtower (tall cobblestone + oak log outpost on plains/taiga/mountains)
-    const wt = n2(cx * 0.39 - 199.4, cz * 0.39 - 112.1);
-    if (wt > 0.89 && vn <= 0.78) {
+    // Lookout Watchtower (rare region-spaced cobblestone + oak log outpost)
+    if (isStructureRegionChunk(cx, cz, 16, 707, 0.40) && !isVillageChunk) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -831,8 +932,7 @@ export function generateChunk(
     }
 
     // Desert Well (classic Minecraft sandstone well with water basin)
-    const dw = n2(cx * 0.59 + 42.1, cz * 0.59 - 71.8);
-    if (dw > 0.87 && pn <= 0.86) {
+    if (isStructureRegionChunk(cx, cz, 10, 808, 0.50) && !isPyramidChunk) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -862,9 +962,8 @@ export function generateChunk(
         }
     }
 
-    // Ocean Monument Shrine (underwater sea-lantern sanctuary with gold core)
-    const om = n2(cx * 0.35 - 301.2, cz * 0.35 + 188.4);
-    if (om > 0.84) {
+    // Ocean Monument Shrine (rare region-spaced underwater sea-lantern sanctuary)
+    if (isStructureRegionChunk(cx, cz, 18, 909, 0.55)) {
         const centerBiome = batchedBiomes
             ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
             : getBiome(wx0 + 8, wz0 + 8);
@@ -893,6 +992,220 @@ export function generateChunk(
                 blocks[blockIndex(8, floorY + 1, 8)] = BlockType.GOLD_BLOCK;
                 blocks[blockIndex(8, floorY + 2, 8)] = BlockType.SEA_LANTERN;
             }
+        }
+    }
+
+    // Abandoned Campsite (rare cozy wilderness camp with torch firepit, log benches & chest)
+    if (isStructureRegionChunk(cx, cz, 15, 1010, 0.45) && !isVillageChunk) {
+        const centerBiome = batchedBiomes
+            ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
+            : getBiome(wx0 + 8, wz0 + 8);
+        if (centerBiome === 'plains' || centerBiome === 'forest' || centerBiome === 'taiga') {
+            const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+            if (baseY > SEA_LEVEL + 1 && baseY < 110) {
+                for (let dx = -2; dx <= 2; dx++) {
+                    for (let dz = -2; dz <= 2; dz++) {
+                        blocks[blockIndex(8 + dx, baseY, 8 + dz)] = (dx === 0 && dz === 0) ? BlockType.COBBLE : BlockType.DIRT;
+                        for (let y = baseY + 1; y <= baseY + 4; y++) {
+                            blocks[blockIndex(8 + dx, y, 8 + dz)] = BlockType.AIR;
+                        }
+                    }
+                }
+                blocks[blockIndex(8, baseY + 1, 8)] = BlockType.TORCH;
+                blocks[blockIndex(6, baseY + 1, 8)] = BlockType.OAK_LOG;
+                blocks[blockIndex(10, baseY + 1, 8)] = BlockType.OAK_LOG;
+                blocks[blockIndex(8, baseY + 1, 6)] = BlockType.CHEST;
+                blocks[blockIndex(8, baseY + 1, 10)] = BlockType.FENCE_OAK;
+                blocks[blockIndex(8, baseY + 2, 10)] = BlockType.LANTERN;
+            }
+        }
+    }
+
+    // Surface Crystal Shrine Geode (rare obsidian & stone-brick ring with glowing core)
+    if (isStructureRegionChunk(cx, cz, 19, 1111, 0.40) && !isVillageChunk) {
+        const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+        if (baseY > SEA_LEVEL + 2 && baseY < 120) {
+            for (let dx = -2; dx <= 2; dx++) {
+                for (let dz = -2; dz <= 2; dz++) {
+                    const d2 = dx * dx + dz * dz;
+                    if (d2 <= 6) {
+                        blocks[blockIndex(8 + dx, baseY, 8 + dz)] = d2 >= 4 ? BlockType.OBSIDIAN : BlockType.STONE_BRICKS;
+                        for (let y = baseY + 1; y <= baseY + 4; y++) {
+                            blocks[blockIndex(8 + dx, y, 8 + dz)] = BlockType.AIR;
+                        }
+                    }
+                }
+            }
+            blocks[blockIndex(8, baseY + 1, 8)] = BlockType.LAPIS_ORE;
+            blocks[blockIndex(8, baseY + 2, 8)] = BlockType.GLOWSTONE;
+            blocks[blockIndex(6, baseY + 1, 8)] = BlockType.OBSIDIAN;
+            blocks[blockIndex(10, baseY + 1, 8)] = BlockType.OBSIDIAN;
+            blocks[blockIndex(8, baseY + 1, 6)] = BlockType.OBSIDIAN;
+            blocks[blockIndex(8, baseY + 1, 10)] = BlockType.OBSIDIAN;
+        }
+    }
+
+    // Desert Oasis (rare water spring surrounded by grass rim & palm canopy)
+    if (isStructureRegionChunk(cx, cz, 12, 1212, 0.50) && !isVillageChunk) {
+        const centerBiome = batchedBiomes
+            ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
+            : getBiome(wx0 + 8, wz0 + 8);
+        if (centerBiome === 'desert') {
+            const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+            if (baseY > SEA_LEVEL && baseY < 96) {
+                for (let dx = -3; dx <= 3; dx++) {
+                    for (let dz = -3; dz <= 3; dz++) {
+                        const d2 = dx * dx + dz * dz;
+                        if (d2 <= 4) {
+                            blocks[blockIndex(8 + dx, baseY, 8 + dz)] = BlockType.WATER;
+                            blocks[blockIndex(8 + dx, baseY + 1, 8 + dz)] = BlockType.AIR;
+                        } else if (d2 <= 10) {
+                            blocks[blockIndex(8 + dx, baseY, 8 + dz)] = BlockType.GRASS;
+                        }
+                    }
+                }
+                // Palm-style tree beside spring
+                for (let ty = 1; ty <= 5; ty++) {
+                    blocks[blockIndex(5, baseY + ty, 8)] = BlockType.OAK_LOG;
+                }
+                for (let lx = -2; lx <= 2; lx++) {
+                    for (let lz = -2; lz <= 2; lz++) {
+                        if (Math.abs(lx) + Math.abs(lz) <= 2) {
+                            blocks[blockIndex(5 + lx, baseY + 6, 8 + lz)] = BlockType.LEAVES;
+                        }
+                    }
+                }
+                blocks[blockIndex(5, baseY + 7, 8)] = BlockType.LEAVES;
+            }
+        }
+    }
+
+    // Ancient Stone Ruins (rare mossy-brick arches with hidden treasure chest & lantern)
+    if (isStructureRegionChunk(cx, cz, 17, 1313, 0.42) && !isVillageChunk) {
+        const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+        if (baseY > SEA_LEVEL + 1 && baseY < 112) {
+            for (let dx = -3; dx <= 3; dx++) {
+                for (let dz = -3; dz <= 3; dz++) {
+                    const edge = Math.abs(dx) === 3 || Math.abs(dz) === 3;
+                    if (!edge && (Math.abs(dx) + Math.abs(dz) > 3)) continue;
+                    blocks[blockIndex(8 + dx, baseY, 8 + dz)] = ((dx + dz) & 1) === 0 ? BlockType.STONE_BRICKS : BlockType.COBBLE;
+                    for (let y = baseY + 1; y <= baseY + 5; y++) {
+                        blocks[blockIndex(8 + dx, y, 8 + dz)] = BlockType.AIR;
+                    }
+                }
+            }
+            // Corner pillars with partial broken arches
+            for (const dx of [-3, 3]) {
+                for (const dz of [-3, 3]) {
+                    const h = (dx + dz === 0) ? 4 : 3;
+                    for (let dy = 1; dy <= h; dy++) {
+                        blocks[blockIndex(8 + dx, baseY + dy, 8 + dz)] = BlockType.STONE_BRICKS;
+                    }
+                }
+            }
+            blocks[blockIndex(8, baseY + 1, 8)] = BlockType.CHEST;
+            blocks[blockIndex(6, baseY + 1, 8)] = BlockType.LANTERN;
+            blocks[blockIndex(10, baseY + 1, 8)] = BlockType.TORCH;
+        }
+    }
+
+    // Taiga Hunter Cabin (rare spruce-log lodge with glass windows, chest & crafting bench)
+    if (isStructureRegionChunk(cx, cz, 16, 1414, 0.48) && !isVillageChunk) {
+        const centerBiome = batchedBiomes
+            ? BASE_BIOMES[batchedBiomes[8 * CHUNK_SIZE + 8]] ?? 'plains'
+            : getBiome(wx0 + 8, wz0 + 8);
+        if (centerBiome === 'taiga' || centerBiome === 'snowy') {
+            const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+            if (baseY > SEA_LEVEL + 1 && baseY < 108) {
+                for (let dx = -2; dx <= 2; dx++) {
+                    for (let dz = -2; dz <= 2; dz++) {
+                        blocks[blockIndex(8 + dx, baseY, 8 + dz)] = BlockType.COBBLE;
+                        for (let y = baseY + 1; y <= baseY + 5; y++) {
+                            blocks[blockIndex(8 + dx, y, 8 + dz)] = BlockType.AIR;
+                        }
+                    }
+                }
+                for (let dy = 1; dy <= 3; dy++) {
+                    for (let dx = -2; dx <= 2; dx++) {
+                        for (let dz = -2; dz <= 2; dz++) {
+                            const onX = Math.abs(dx) === 2;
+                            const onZ = Math.abs(dz) === 2;
+                            if (!onX && !onZ) continue;
+                            if (dz === 2 && dx === 0 && dy <= 2) continue;
+                            const isCorner = onX && onZ;
+                            const isWindow = dy === 2 && ((onX && dz === 0) || (onZ && dx === 0 && dz === -2));
+                            blocks[blockIndex(8 + dx, baseY + dy, 8 + dz)] = isCorner ? BlockType.SPRUCE : isWindow ? BlockType.GLASS : BlockType.SPRUCE_PLANKS;
+                        }
+                    }
+                }
+                for (let dx = -2; dx <= 2; dx++) {
+                    for (let dz = -2; dz <= 2; dz++) {
+                        blocks[blockIndex(8 + dx, baseY + 4, 8 + dz)] = BlockType.SPRUCE_PLANKS;
+                    }
+                }
+                blocks[blockIndex(7, baseY + 1, 7)] = BlockType.CRAFTING;
+                blocks[blockIndex(9, baseY + 1, 7)] = BlockType.CHEST;
+                blocks[blockIndex(8, baseY + 3, 8)] = BlockType.LANTERN;
+            }
+        }
+    }
+
+    // Floating Sky Island (ultra-rare high-altitude sanctuary with tree, lantern & treasure chest)
+    if (isStructureRegionChunk(cx, cz, 22, 1515, 0.30)) {
+        const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+        const islandY = Math.min(180, Math.max(108, baseY + 30));
+        for (let dx = -3; dx <= 3; dx++) {
+            for (let dz = -3; dz <= 3; dz++) {
+                const d2 = dx * dx + dz * dz;
+                if (d2 <= 10) {
+                    blocks[blockIndex(8 + dx, islandY, 8 + dz)] = BlockType.GRASS;
+                    blocks[blockIndex(8 + dx, islandY - 1, 8 + dz)] = BlockType.DIRT;
+                    if (d2 <= 5) blocks[blockIndex(8 + dx, islandY - 2, 8 + dz)] = BlockType.STONE;
+                    if (d2 <= 2) blocks[blockIndex(8 + dx, islandY - 3, 8 + dz)] = BlockType.STONE;
+                }
+            }
+        }
+        // Small island tree + chest + lantern
+        for (let ty = 1; ty <= 4; ty++) blocks[blockIndex(6, islandY + ty, 8)] = BlockType.OAK_LOG;
+        for (let lx = -1; lx <= 1; lx++) {
+            for (let lz = -1; lz <= 1; lz++) {
+                blocks[blockIndex(6 + lx, islandY + 5, 8 + lz)] = BlockType.LEAVES;
+            }
+        }
+        blocks[blockIndex(6, islandY + 6, 8)] = BlockType.LEAVES;
+        blocks[blockIndex(10, islandY + 1, 8)] = BlockType.CHEST;
+        blocks[blockIndex(8, islandY + 1, 8)] = BlockType.LANTERN;
+    }
+
+    // Ruined Nether Portal (authentic MC-style rare obsidian arch with netherrack, magma & gold block)
+    if (isStructureRegionChunk(cx, cz, 18, 1616, 0.36) && !isVillageChunk) {
+        const baseY = batchedHeights ? batchedHeights[8 * CHUNK_SIZE + 8] : getHeight(wx0 + 8, wz0 + 8);
+        if (baseY > SEA_LEVEL + 1 && baseY < 110) {
+            // Netherrack & magma floor patch
+            for (let dx = -2; dx <= 2; dx++) {
+                for (let dz = -2; dz <= 2; dz++) {
+                    if (Math.abs(dx) + Math.abs(dz) <= 3) {
+                        const floorBt = (dx === 0 && dz === 0) || (Math.abs(dx) === 2 && dz === 0)
+                            ? BlockType.MAGMA_BLOCK
+                            : BlockType.NETHERRACK;
+                        blocks[blockIndex(8 + dx, baseY, 8 + dz)] = floorBt;
+                    }
+                }
+            }
+            // Ruined obsidian portal frame (4 wide x 5 tall, top-right corner missing for authentic ruined look)
+            for (let dx = -1; dx <= 2; dx++) {
+                blocks[blockIndex(8 + dx, baseY + 1, 8)] = BlockType.OBSIDIAN;
+            }
+            for (let dy = 2; dy <= 4; dy++) {
+                blocks[blockIndex(7, baseY + dy, 8)] = BlockType.OBSIDIAN;
+                if (dy < 4) blocks[blockIndex(10, baseY + dy, 8)] = BlockType.OBSIDIAN;
+            }
+            blocks[blockIndex(7, baseY + 5, 8)] = BlockType.OBSIDIAN;
+            blocks[blockIndex(8, baseY + 5, 8)] = BlockType.OBSIDIAN;
+            // Authentic treasure: gold block on top + chest beside
+            blocks[blockIndex(8, baseY + 6, 8)] = BlockType.GOLD_BLOCK;
+            blocks[blockIndex(6, baseY + 1, 9)] = BlockType.CHEST;
+            blocks[blockIndex(11, baseY + 1, 7)] = BlockType.LANTERN;
         }
     }
 

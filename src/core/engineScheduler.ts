@@ -30,8 +30,30 @@ const queuedIds = new Set<string>();
 let scheduled = false;
 let lastDrainMs = 0;
 let totalExecuted = 0;
+let slowTaskCount = 0;
+let adaptiveBudgetMs = 4.0;
 
 const DEFAULT_FRAME_BUDGET_MS = 4.0;
+
+export function setAdaptiveBudget(ms: number): void {
+    adaptiveBudgetMs = Math.max(1.0, Math.min(8.0, ms));
+}
+
+export function getSchedulerMetrics(): {
+    queued: number;
+    lastDrainMs: number;
+    totalExecuted: number;
+    slowTaskCount: number;
+    adaptiveBudgetMs: number;
+} {
+    return {
+        queued: getPendingTaskCount(),
+        lastDrainMs,
+        totalExecuted,
+        slowTaskCount,
+        adaptiveBudgetMs,
+    };
+}
 
 function pickNext(): ScheduledTask | null {
     if (queues.high.length > 0) return queues.high.shift()!;
@@ -49,10 +71,14 @@ function drainWithBudget(budgetMs: number): void {
         const task = pickNext();
         if (!task) break;
         queuedIds.delete(task.id);
+        const taskStart = performance.now();
         try {
             task.run();
         } catch (error) {
             console.error(`[EngineScheduler] Task "${task.id}" failed:`, error);
+        }
+        if (performance.now() - taskStart > 6.0) {
+            slowTaskCount++;
         }
         executed++;
         totalExecuted++;
@@ -72,19 +98,19 @@ function requestDrain(): void {
     if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
         (window as any).requestIdleCallback(
             (deadline: IdleDeadline) => {
-                const budget = Math.max(2, Math.min(DEFAULT_FRAME_BUDGET_MS, deadline.timeRemaining()));
+                const budget = Math.max(1.0, Math.min(adaptiveBudgetMs, deadline.timeRemaining()));
                 drainWithBudget(budget);
             },
             { timeout: 16 },
         );
     } else {
-        setTimeout(() => drainWithBudget(DEFAULT_FRAME_BUDGET_MS), 0);
+        setTimeout(() => drainWithBudget(adaptiveBudgetMs), 0);
     }
 }
 
 function updateDiagnostics(): void {
     (globalThis as any).__minecraftSchedulerStatus =
-        `${getPendingTaskCount()} queued | ${lastDrainMs.toFixed(1)}ms | ${totalExecuted} done`;
+        `${getPendingTaskCount()} queued | ${lastDrainMs.toFixed(1)}ms/${adaptiveBudgetMs.toFixed(1)}ms | ${totalExecuted} done`;
 }
 
 export function getPendingTaskCount(): number {
@@ -103,6 +129,32 @@ export function scheduleEngineTask(
     queuedIds.add(id);
     queues[priority].push({ id, priority, run });
     requestDrain();
+}
+
+/**
+ * Cooperative chunked async job runner: processes an array of items in small
+ * time-sliced micro-batches so large workloads never block the main render thread.
+ */
+export function scheduleChunkedTask<T>(
+    id: string,
+    items: readonly T[],
+    worker: (item: T, index: number) => void,
+    batchSize = 16,
+    priority: ScheduledPriority = 'low',
+): void {
+    let cursor = 0;
+    const step = () => {
+        const end = Math.min(items.length, cursor + batchSize);
+        for (; cursor < end; cursor++) {
+            worker(items[cursor], cursor);
+        }
+        if (cursor < items.length) {
+            scheduleEngineTask(`${id}:${cursor}`, step, priority);
+        }
+    };
+    if (items.length > 0) {
+        scheduleEngineTask(id, step, priority);
+    }
 }
 
 /**

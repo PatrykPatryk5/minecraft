@@ -7,8 +7,8 @@
  * Rain: slanted streaks with wind drift.
  */
 
-import React, { useRef, useMemo, useEffect, useState } from 'react';
-import { useFrame } from '@react-three/fiber';
+import React, { lazy, Suspense, useRef, useMemo, useEffect, useState } from 'react';
+import { useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei';
 import * as THREE from 'three';
 import useGameStore from '../store/gameStore';
@@ -71,15 +71,15 @@ const ThunderFlash: React.FC = () => {
 };
 
 // ─── Rain / Snow 3D Particles ─────────────────────────────
-const WeatherParticles: React.FC = () => {
+interface WeatherParticleProps {
+    count: number;
+    isSnow: boolean;
+}
+
+const CpuWeatherParticles: React.FC<WeatherParticleProps> = ({ count, isSnow }) => {
     const meshRef = useRef<THREE.InstancedMesh>(null);
     const weather = useGameStore((s) => s.weather);
     const intensity = useGameStore((s) => s.weatherIntensity);
-    const playerChunkX = useGameStore((s) => Math.floor(s.playerPos[0] / 16));
-    const playerChunkZ = useGameStore((s) => Math.floor(s.playerPos[2] / 16));
-    const graphics = useGameStore((s) => s.settings.graphics);
-    const isSnow = useMemo(() => getBiome(playerChunkX * 16, playerChunkZ * 16) === 'snowy', [playerChunkX, playerChunkZ]);
-    const count = getGraphicsProfile(graphics).weatherParticles;
 
     const particles = useMemo(() => {
         const positions = new Float32Array(count * 3);
@@ -176,6 +176,21 @@ const WeatherParticles: React.FC = () => {
             />
         </instancedMesh>
     );
+};
+
+const GpuWeatherParticles = lazy(() => import('./WeatherGpuParticles'));
+
+const WeatherParticles: React.FC = () => {
+    const { gl } = useThree();
+    const playerX = useGameStore((s) => Math.floor(s.playerPos[0] / 16));
+    const playerZ = useGameStore((s) => Math.floor(s.playerPos[2] / 16));
+    const graphics = useGameStore((s) => s.settings.graphics);
+    const isSnow = useMemo(() => getBiome(playerX * 16, playerZ * 16) === 'snowy', [playerX, playerZ]);
+    const count = getGraphicsProfile(graphics).weatherParticles;
+    const isWebGPU = Boolean((gl as any).backend?.isWebGPUBackend);
+    return isWebGPU
+        ? <Suspense fallback={null}><GpuWeatherParticles count={count} isSnow={isSnow} /></Suspense>
+        : <CpuWeatherParticles count={count} isSnow={isSnow} />;
 };
 
 // ─── Main Weather component ─────────────────────────────────

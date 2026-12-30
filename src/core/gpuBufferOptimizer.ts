@@ -69,7 +69,11 @@ export async function probeWebGPUCapabilities(): Promise<string> {
         return 'Unavailable';
     }
     try {
-        const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+        // Avoid `powerPreference` on Windows where Chromium ignores it and logs a warning (crbug.com/369219127)
+        const isWindows = typeof navigator !== 'undefined' && /Win/i.test(navigator.userAgent);
+        const adapter = isWindows
+            ? await navigator.gpu.requestAdapter()
+            : await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
         if (!adapter) return 'No adapter';
         const info = (adapter as any).info;
         const label = info?.device || info?.architecture || info?.vendor || 'WebGPU';

@@ -41,6 +41,7 @@ export class FarChunkBatcher {
         this.mesh.sortObjects = false;
         this.mesh.castShadow = false;
         this.mesh.receiveShadow = false;
+        this.mesh.visible = false; // Stay hidden until first valid chunk geometry with attributes is added
         this.mesh.name = 'FarChunkBatchedMesh';
 
         // Enable fast radix sort from @three.ez/batched-mesh-extensions when available
@@ -54,12 +55,18 @@ export class FarChunkBatcher {
 
     setChunkGeometry(key: string, cx: number, cz: number, chunkSize: number, geometry: THREE.BufferGeometry): boolean {
         this.removeChunk(key);
+        const pos = geometry.getAttribute('position');
+        const idx = geometry.getIndex();
+        if (!pos || pos.count < 3 || !idx || idx.count < 3) {
+            return false;
+        }
         try {
             const geometryId = this.mesh.addGeometry(geometry);
             const instanceId = this.mesh.addInstance(geometryId);
             this.tempMatrix.makeTranslation(cx * chunkSize, 0, cz * chunkSize);
             this.mesh.setMatrixAt(instanceId, this.tempMatrix);
             this.chunkEntries.set(key, { geometryId, instanceId });
+            this.mesh.visible = true;
             this.bvhDirty = true;
             this.maybeRefreshBVH();
             return true;
@@ -78,6 +85,9 @@ export class FarChunkBatcher {
             this.bvhDirty = true;
         } catch { /* already deleted */ }
         this.chunkEntries.delete(key);
+        if (this.chunkEntries.size === 0) {
+            this.mesh.visible = false;
+        }
     }
 
     /**

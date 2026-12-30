@@ -3,6 +3,7 @@ import useGameStore from '../store/gameStore';
 import { BLOCK_DATA, BlockType } from './blockTypes';
 import { growCrop, updateFarmland, growSapling } from './farmingSystem';
 import { CHUNK_SIZE, CHUNK_VOLUME } from './terrainGen';
+import { initializeTerrainKernel } from './terrainKernel';
 
 const SIMULATION_DISTANCE = 6;
 const ACTIVE_CACHE_MS = 250;
@@ -122,9 +123,15 @@ function attemptFireSpread(s: ReturnType<typeof useGameStore.getState>, x: numbe
     }
 }
 
+let wasmIsFlammable: ((id: number) => boolean) | null = null;
+void initializeTerrainKernel()
+    .then((k) => { wasmIsFlammable = k.isFlammableBlock; })
+    .catch(() => {});
+
 function isFlammable(block: number): boolean {
     if (!block) return false;
-    // Wood blocks, leaves, wool, planks
+    if (wasmIsFlammable && wasmIsFlammable(block)) return true;
+    // JS fallback covers additional wood variants & TNT
     return (
         block === BlockType.OAK_LOG || block === BlockType.BIRCH_LOG ||
         block === BlockType.PLANKS || block === BlockType.BIRCH_PLANKS || block === BlockType.SPRUCE_PLANKS ||
@@ -142,26 +149,26 @@ function isFlammable(block: number): boolean {
  */
 export const tickWorld = () => {
     const s = useGameStore.getState();
-    const keys = Object.keys(s.chunks);
-    if (keys.length === 0) {
-        cachedActiveChunks = [];
-        cachedChunkCount = 0;
-        cachedPlayerChunkKey = '';
-        cacheExpiryTime = 0;
-        return;
-    }
-
     const playerPos = s.playerPos;
     const pcx = Math.floor(playerPos[0] / CHUNK_SIZE);
     const pcz = Math.floor(playerPos[2] / CHUNK_SIZE);
     const currentPlayerChunkKey = `${pcx},${pcz}`;
     const now = performance.now();
 
+    // Avoid allocating Object.keys(s.chunks) on every 50ms tick at high render distances (up to 64 chunks)
     if (
+        cachedActiveChunks.length === 0 ||
         now >= cacheExpiryTime ||
-        currentPlayerChunkKey !== cachedPlayerChunkKey ||
-        keys.length !== cachedChunkCount
+        currentPlayerChunkKey !== cachedPlayerChunkKey
     ) {
+        const keys = Object.keys(s.chunks);
+        if (keys.length === 0) {
+            cachedActiveChunks = [];
+            cachedChunkCount = 0;
+            cachedPlayerChunkKey = '';
+            cacheExpiryTime = 0;
+            return;
+        }
         rebuildActiveChunks(keys, pcx, pcz, now);
     }
 

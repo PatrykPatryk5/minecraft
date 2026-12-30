@@ -1,6 +1,6 @@
 import React, { Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { Canvas, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { PerformanceMonitor } from '@react-three/drei';
 import { Physics } from '@react-three/rapier';
 import World from './world/World';
@@ -30,6 +30,8 @@ import StatsGlMonitor from './effects/StatsGlMonitor';
 import { getGraphicsProfile } from './core/graphicsProfiles';
 import { isWebGL2NativeBackend, resolvePreferredBackend, setActiveRendererBackend } from './core/rendererMode';
 import { probeWebGPUCapabilities } from './core/gpuBufferOptimizer';
+import { initEnginePlugins, tickEnginePlugins } from './core/pluginRegistry';
+import { registerBuiltinEnginePlugins } from './core/builtinPlugins';
 
 function TerrainShaderWarmup({ onProgress, onPrepared }: { onProgress: (progress: number) => void; onPrepared: () => void }) {
     const { gl, scene, camera } = useThree();
@@ -169,6 +171,15 @@ function RendererSettings({ graphics }: { graphics: GraphicsQuality }) {
     return null;
 }
 
+function EnginePluginTicker() {
+    useFrame((_, delta) => {
+        if (!useGameStore.getState().isPaused) {
+            tickEnginePlugins(Math.min(delta, 0.1));
+        }
+    });
+    return null;
+}
+
 function SceneContent({ onInitialTerrainReady }: { onInitialTerrainReady: () => void }) {
     const dimension = useGameStore((s) => s.dimension);
     const graphics = useGameStore((s) => s.settings.graphics);
@@ -178,6 +189,7 @@ function SceneContent({ onInitialTerrainReady }: { onInitialTerrainReady: () => 
     return (
         <>
             <DayNightCycle />
+            <EnginePluginTicker />
             {/* Fixed-step simulation keeps collisions and rigid-body motion stable
                 when the render frame rate changes; interpolation hides the steps. */}
             <Physics paused={isPaused} timeStep={1 / 60} interpolate numSolverIterations={6}>
@@ -239,6 +251,8 @@ export default function GameCanvas({ fov, graphics, onPrepared, onPreparationPro
         void probeWebGPUCapabilities().then((caps) => {
             (globalThis as any).__minecraftWebGPUCaps = caps;
         });
+        registerBuiltinEnginePlugins();
+        void initEnginePlugins();
     }, []);
 
     useEffect(() => {

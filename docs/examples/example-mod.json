@@ -3,13 +3,13 @@
   "id": "example.highlands",
   "version": "1.0.0",
   "name": "Highlands",
-  "description": "Przykładowy mod API v6: dodaje chłodny biom wyżynny, blok kamienia alpejskiego, receptury, tłumaczenia i hooki WASM.",
+  "description": "Przykładowy mod API v7: dodaje chłodny biom wyżynny, blok kamienia alpejskiego, receptury, tłumaczenia i hooki WASM.",
   "author": "MUZYKANT TEAM",
   "homepage": "https://muzykant.xyz",
   "license": "MIT",
   "tags": ["worldgen", "biomes", "blocks", "wasm"],
   "multiplayerCompatible": true,
-  "wasmApiVersion": 6,
+  "wasmApiVersion": 7,
   "translations": {
     "pl": {
       "example.highlands.biome.alpine": "Alpejskie wyżyny"

@@ -1,11 +1,11 @@
-;; Szablon modułu WebAssembly dla Minecraft R3F — WASM API v6
+;; Szablon modułu WebAssembly dla Minecraft R3F — WASM API v7
 ;; Kompilacja np. przez wat2wasm: wat2wasm example-mod.wat -o example-mod.wasm
 ;; Nazwa pliku .wasm musi odpowiadać nazwie pliku manifestu .json!
 
 (module
   ;; Wersja API musi dokładnie odpowiadać "wasmApiVersion" w manifeście JSON.
   (func (export "mod_api_version") (result i32)
-    i32.const 6)
+    i32.const 7)
 
   ;; API v1: deterministyczne przesunięcie wysokości chunka w zakresie -8..8.
   (func (export "chunk_height_offset") (param $cx i32) (param $cz i32) (param $seed i32) (result i32)
@@ -29,4 +29,8 @@
 
   ;; API v6: przesunięcie gęstości flory (trawa, kwiaty) w zakresie -25..25.
   (func (export "flora_density_offset") (param $x i32) (param $z i32) (param $biome_id i32) (result i32)
+    i32.const 0)
+
+  ;; API v7: przesunięcie gęstości struktur w regionach w zakresie -25..25.
+  (func (export "structure_density_offset") (param $cx i32) (param $cz i32) (param $biome_id i32) (result i32)
     i32.const 0))

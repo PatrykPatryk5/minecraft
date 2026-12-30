@@ -16,7 +16,7 @@
         "@fastify/static": "^11.0.0",
         "@react-three/drei": "^10.7.9",
         "@react-three/fiber": "^9.8.2",
-        "@react-three/postprocessing": "^3.2.2",
+        "@react-three/postprocessing": "^3.2.4",
         "@react-three/rapier": "^2.2.0",
         "@three.ez/batched-mesh-extensions": "^0.0.12",
         "@types/seedrandom": "^3.0.8",

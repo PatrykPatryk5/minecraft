@@ -9,7 +9,9 @@ export function validateModWasmModule(module: WebAssembly.Module, apiVersion: Mo
     }
 
     const exports = WebAssembly.Module.exports(module);
-    const requiredFunctions = apiVersion >= 6
+    const requiredFunctions = apiVersion >= 7
+        ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override', 'tree_density_offset', 'cave_density_offset', 'flora_density_offset', 'structure_density_offset']
+        : apiVersion >= 6
         ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override', 'tree_density_offset', 'cave_density_offset', 'flora_density_offset']
         : apiVersion >= 5
         ? ['mod_api_version', 'chunk_height_offset', 'surface_block_override', 'ore_block_override', 'tree_density_offset', 'cave_density_offset']
@@ -98,6 +100,15 @@ export function validateModWasmInstance(instance: WebAssembly.Instance, apiVersi
             const floraSample = floraDensityOffset(0, 0, 0);
             if (!Number.isInteger(floraSample) || floraSample < -25 || floraSample > 25) {
                 throw new Error('flora_density_offset musi zwracać liczbę całkowitą z zakresu -25–25.');
+            }
+        }
+
+        if (apiVersion >= 7) {
+            const structureDensityOffset = instance.exports.structure_density_offset;
+            if (typeof structureDensityOffset !== 'function') throw new Error('Brakuje wymaganej funkcji structure_density_offset.');
+            const structSample = structureDensityOffset(0, 0, 0);
+            if (!Number.isInteger(structSample) || structSample < -25 || structSample > 25) {
+                throw new Error('structure_density_offset musi zwracać liczbę całkowitą z zakresu -25–25.');
             }
         }
     }

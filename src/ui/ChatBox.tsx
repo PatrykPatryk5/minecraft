@@ -24,6 +24,8 @@ import { BLOCK_DATA, BlockType } from '../core/blockTypes';
 import { getBiome } from '../core/terrainGen';
 import { getSpawnHeight } from '../core/terrainGen';
 import { spawnMob, type MobType } from '../mobs/MobSystem';
+import { getSchedulerMetrics } from '../core/engineScheduler';
+import { getRegisteredPluginIds } from '../core/pluginRegistry';
 import { playSound } from '../audio/sounds';
 import { safeRequestPointerLock } from '../core/pointerLock';
 
@@ -80,6 +82,8 @@ const ChatBox: React.FC = () => {
                 addMessage('/renderDistance <2-64> — zasięg renderowania', 'info');
                 addMessage('/graphics <potato|fast|fancy|fabulous|extreme> — profil grafiki', 'info');
                 addMessage('/rt [on|off] — przełącz Ray Tracing (Extreme)', 'info');
+                addMessage('/telemetry — statystyki zdarzeń silnika', 'info');
+                addMessage('/engine — diagnostyka scheduler / pluginy / WASM', 'info');
                 break;
 
             case '/gamemode':
@@ -258,12 +262,40 @@ const ChatBox: React.FC = () => {
                 break;
             }
 
+            case '/telemetry': {
+                const tel = (globalThis as any).__minecraftEngineTelemetry;
+                if (!tel) {
+                    addMessage('Telemetria silnika jeszcze nie jest zainicjalizowana.', 'info');
+                } else {
+                    addMessage(`──── Telemetria ────`, 'system');
+                    addMessage(`Bloki: +${tel.blocksPlaced} / -${tel.blocksBroken} | Moby: ${tel.mobsSpawned} | Wymiary: ${tel.dimensionSwitches}`, 'info');
+                    if (tel.lastWorldSeed !== null) addMessage(`Seed: ${tel.lastWorldSeed}`, 'info');
+                }
+                break;
+            }
+
+            case '/engine': {
+                const m = getSchedulerMetrics();
+                const plugins = getRegisteredPluginIds();
+                const wasm = (globalThis as any).__minecraftWasmStatus || 'JS fallback';
+                const backend = (globalThis as any).__minecraftRendererBackend || 'Unknown';
+                const batch = (globalThis as any).__minecraftBatchStats || '0 batched';
+                addMessage('──── Diagnostyka Silnika ────', 'system');
+                addMessage(`Renderer: ${backend} | Kernel: ${wasm}`, 'info');
+                addMessage(`Scheduler: q=${m.queued} | last=${m.lastDrainMs.toFixed(1)}ms | done=${m.totalExecuted} | slow=${m.slowTaskCount}`, 'info');
+                addMessage(`Batch: ${batch} | Pluginy (${plugins.length}): ${plugins.join(', ') || 'brak'}`, 'info');
+                break;
+            }
+
             case '/summon': {
                 const rawType = parts[1]?.toLowerCase();
                 const validMobs: MobType[] = [
                     'zombie', 'skeleton', 'creeper', 'spider', 'enderman', 'blaze',
                     'pig', 'cow', 'sheep', 'chicken', 'wolf', 'villager', 'iron_golem',
-                    'witch', 'pillager', 'polar_bear',
+                    'witch', 'pillager', 'polar_bear', 'fox', 'bee', 'slime', 'rabbit',
+                    'axolotl', 'panda', 'llama', 'turtle', 'goat', 'horse', 'camel',
+                    'frog', 'dolphin', 'mooshroom', 'parrot', 'cat', 'squid', 'bat', 'ocelot', 'husk', 'stray',
+                    'phantom', 'allay', 'warden',
                 ];
                 if (!rawType || !validMobs.includes(rawType as MobType)) {
                     addMessage(`Użyj: /summon <${validMobs.join('|')}>`, 'error');

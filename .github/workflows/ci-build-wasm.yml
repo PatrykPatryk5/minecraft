@@ -9,7 +9,7 @@ on:
 
 jobs:
   build-wasm-and-app:
-    name: AssemblyScript WASM v6 + TypeScript + Vite
+    name: AssemblyScript WASM v7 + TypeScript + Vite
     runs-on: ubuntu-latest
 
     steps:

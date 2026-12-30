@@ -35,6 +35,12 @@ import { processGravity, checkGravityBlock } from '../core/gravityBlocks';
 import { placePiston } from '../core/pistonSystem';
 import { tillBlock, plantSeed, applyBoneMeal } from '../core/farmingSystem';
 import { buildNetherPortalSafe, getSafeHeight } from '../core/portalSystem';
+import { initializeTerrainKernel } from '../core/terrainKernel';
+
+let wasmComputeFallDamage: ((fallDistance: number) => number) | null = null;
+void initializeTerrainKernel()
+    .then((k) => { wasmComputeFallDamage = k.computeFallDamage; })
+    .catch(() => {});
 
 // ─── Constants ───────────────────────────────────────────
 const GRAVITY = -28;
@@ -1121,7 +1127,9 @@ const Player: React.FC = () => {
                     } else {
                         if (wasInAir && mode === 'survival' && !inWater) {
                             if (fallDist > FALL_DAMAGE_THRESHOLD) {
-                                let damage = Math.floor(fallDist - FALL_DAMAGE_THRESHOLD);
+                                let damage = wasmComputeFallDamage
+                                    ? wasmComputeFallDamage(fallDist)
+                                    : Math.floor(fallDist - FALL_DAMAGE_THRESHOLD);
 
                                 // Reduce damage on hay bales
                                 if (blockBelowImpact === BlockType.HAY_BALE) {

@@ -11,10 +11,10 @@
 
 | Dokument | Zawartość |
 |---|---|
-| [`docs/architecture.md`](./docs/architecture.md) | Worker pool, `engineScheduler`, kernel WASM v5, FOV streaming, system LOD, zero-copy transfers, zapis świata |
+| [`docs/architecture.md`](./docs/architecture.md) | Worker pool, `engineScheduler`, kernel WASM v9, FOV streaming, system LOD, zero-copy transfers, zapis świata |
 | [`docs/graphics-and-audio.md`](./docs/graphics-and-audio.md) | 5 profili graficznych (`potato`–`extreme`), WebGPU Path Tracing, shadery TSL (chmury/woda/niebo/teren), system audio i eksperymentalne MP3 |
 | [`docs/gameplay-and-commands.md`](./docs/gameplay-and-commands.md) | Struktury świata, nowe moby i AI, wszystkie komendy czatu (`/summon`, `/graphics`, `/rt`, `/rd 2–64`...), ekran F3 |
-| [`docs/modding.md`](./docs/modding.md) | Manifest JSON, bloki, biomy, receptury, tłumaczenia, tekstury, eksperymentalne audio override, WASM API v1–v6, multiplayer |
+| [`docs/modding.md`](./docs/modding.md) | Manifest JSON, bloki, biomy, receptury, tłumaczenia, tekstury, eksperymentalne audio override, WASM API v1–v7, Mod SDK v2, multiplayer |
 | [`docs/multiplayer-and-deployment.md`](./docs/multiplayer-and-deployment.md) | Tryby P2P WebRTC i relay, wymagania HTTPS/WebGPU, budowanie, wdrożenie i checklista wydania v4.0.0 |
 | [`CHANGELOG.md`](./CHANGELOG.md) | Pełna lista zmian, optymalizacji i poprawek błędów w wersji `4.0.0` |
 | [`docs/examples/`](./docs/examples/) | Gotowe szablony [`example-mod.json`](./docs/examples/example-mod.json) i [`example-mod.wat`](./docs/examples/example-mod.wat) |
@@ -45,9 +45,9 @@
 | **Spectator** | Swobodne przemieszczanie się przez bloki, obserwacja świata |
 
 ### Świat, struktury i generowanie
-- **Proceduralne generowanie terenu** z **kernelem AssemblyScript WASM v5** (`terrainKernel.wasm`) oraz szumem Simplex
+- **Proceduralne generowanie terenu** z **kernelem AssemblyScript WASM v9** (`terrainKernel.wasm`, `7.40 kB`) oraz szumem Simplex
 - **12 biomów bazowych**: `plains`, `forest`, `desert`, `mountains`, `snowy`, `swamp`, `jungle`, `taiga`, `ocean`, `beach`, `mangrove_swamp`, `cherry_grove` + biomy z modów
-- **9 struktur**: wioski (równiny/pustynie), piramida pustynna, zrujnowany portal Netheru, śnieżne igloo, chatka wiedźmy, świątynia w dżungli, wieża obserwacyjna, studnia pustynna, kapliczka oceaniczna
+- **16 struktur w siatce regionów (`isStructureRegionChunk`)**: rozbudowane wioski (dom, skrzyżowanie dróg, latarnia uliczna, studnia, wariant farmerski), piramida pustynna, zrujnowany portal Netheru (`Ruined Nether Portal`), śnieżne igloo, rzadka chatka wiedźmy (`18×18`), świątynia w dżungli, wieża obserwacyjna, studnia pustynna, kapliczka oceaniczna, opuszczone obozowisko, kapliczka kryształowa, oaza pustynna, starożytne ruiny, chata myśliwego w tajdze, latająca wyspa
 - **3 wymiary**: Overworld, Nether i End z systemem portali
 - **Głębinowe rudy** (deepslate), jaskinie, lawa i 9 rodzajów rud generowanych bezpośrednio w WASM
 - **Chunki `16×256×16`** (`Uint16Array`) i zasięg renderowania **`2–64` chunków** (`MAX_RENDER_DISTANCE = 64`)
@@ -69,7 +69,7 @@
 
 ### Moby i AI
 - **Klasyczne moby** + boss **Ender Dragon** z kryształami Endu
-- **Nowe moby**: `villager` (ucieczka, `villager_hmm`), `iron_golem` (polowanie na wrogie moby, `golem_hit`), `witch` (samoleczenie, `witch_laugh`), `pillager` (kusza, `crossbow`), `polar_bear` (biomy śnieżne, neutralna obrona)
+- **Nowe moby (40 łącznie)**: `villager`, `iron_golem`, `witch`, `pillager`, `polar_bear`, `fox`, `bee`, `slime`, `rabbit`, `axolotl`, `panda`, `llama`, `turtle`, `goat`, `horse`, `camel`, `frog`, `dolphin`, `mooshroom`, `parrot`, `cat`, `squid`, `bat`, `ocelot`, `husk`, `stray`, `phantom`, `allay`, `warden`
 - **Pathfinding A\*** (unikanie m.in. kaktusów), miękka separacja tłumu i dźwięki 3D HRTF
 
 ### System audio i eksperymentalne MP3
@@ -79,7 +79,7 @@
 - **Eksperymentalne wsparcie MP3 / WAV / OGG**: wybór własnej muzyki w Menu głównym, API w `src/audio/sounds.ts` oraz sekcja `audioOverrides` w modach
 
 ### Interfejs użytkownika
-- **Menu główne i pauzy**: ujednolicony wybór 5 profili graficznych, przycisk losowania seeda (`🎲`), nazwa zapisanego świata
+- **Menu główne i pauzy**: ujednolicony wybór 5 profili graficznych, przełącznik renderera (`Auto` / `GPU` / `GL2`), `Stats-GL`, `Wymuś RT`, szybkie presety seeda (`Alpy`, `Pustynia`, `Wyspy`, `Tajga`), przycisk losowania seeda (`🎲`) i usuwania zapisu (`🗑`)
 - **HUD**: serduszka, głód, doświadczenie, tlen, hotbar, opcjonalny licznik FPS (zero re-renderów)
 - **F3 Debug Screen**: dodatkowo `Graphics`, `RT`, `Kernel`, `Shaders`, `Async`
 - **Multiplayer**: **Direct P2P WebRTC (0 sygnalizacji)** + PeerJS P2P + serwer relay Fastify/WebSocket; automatyczne dołączanie do świata hosta oraz panel hostowania/dołączania w środku gry (`PauseMenu.tsx`)
@@ -107,7 +107,8 @@ Shadery TSL obejmują 4-oktawowe chmury wolumetryczne z **Fake Sun Scattering** 
 - **Multi-Thread Worker Pool** (`workerPool.ts`): do `12` workerów, priorytetyzacja FOV (`78°`), preferencja meshowania (`MAX_CONSECUTIVE_MESHES = 3`), `cancelStale()` dla `gen` i `mesh`.
 - **Dualny renderer (`rendererMode.ts`)**: `Auto` / `WebGPU (TSL)` / `Natywny WebGL2` (`@react-three/postprocessing` + `N8AO`).
 - **Single-Draw-Call `FarChunkBatcher`** (`src/world/FarChunkBatch.tsx`): dalekie chunki (`lod >= 2`) w jednym **`THREE.BatchedMesh`** z `@three.ez/batched-mesh-extensions` (BVH + radix sort) oraz uproszczeniem `meshoptimizer` dla `lod >= 3`.
-- **Kernel WASM v7** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, `6.45 kB`, CI w `.github/workflows/ci-build-wasm.yml`): batchowe wysokości, jaskinie, bedrock, lawa, 9 rud, powierzchnia, woda, skan świateł, `computeVertexAO`, `computeColumnHeightmap`, `computeChunkChecksum`, `countExposedColumns`.
+- **Kernel WASM v8** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, CI w `.github/workflows/ci-build-wasm.yml`): batchowe wysokości, jaskinie, bedrock, lawa, 9 rud, powierzchnia, woda, skan świateł, `computeVertexAO`, `computeColumnHeightmap`, `computeChunkChecksum`, `countExposedColumns`, `packBlockIndex`, `computeLightingLevel`, `computeFallDamage`, `computeArmorReduction`, `isFlammableBlock`.
+- **Mod Engine SDK (`src/mods/modSdk.ts`)** + **WASM API v1–v7** (`structure_density_offset`): bezpieczne API `globalThis.__minecraftModAPI` (Pub/Sub, `pluginRegistry` z prefiksem `mod:<id>:`, `engineScheduler`).
 - **Zero-copy MeshBuilder**: prealokowane tablice typowane + transfer `subarray()` w `generation.worker.ts`.
 - **Warstwowe LOD i culling podziemi**: heightmapa dominującej powierzchni dla `lod >= 2`, `minMeshY = 48` dla `lod === 1`, pomijanie dolnej ściany bedrocka.
 - **Asynchroniczny harmonogram** (`engineScheduler.ts`): kolejki `high`/`normal`/`low`, budżet `4.0 ms` (`requestIdleCallback`) / `flushEngineTasks(2.0)`.
@@ -201,7 +202,7 @@ npm start
 | `1`–`9` | Wybór slotu hotbara |
 | `F3` / `Tab` / `Esc` | Diagnostyka / lista graczy / pauza |
 
-Wybrane komendy czatu: `/help`, `/biome`, `/graphics <profil>` (`/gfx`), `/rt [on|off]`, `/rd <2-64>`, `/summon <mob>`, `/day`, `/night`, `/clearmobs`. Pełna lista w [`docs/gameplay-and-commands.md`](./docs/gameplay-and-commands.md).
+Wybrane komendy czatu: `/help`, `/biome`, `/graphics <profil>` (`/gfx`), `/rt [on|off]`, `/rd <2-64>`, `/summon <mob>`, `/day`, `/night`, `/clearmobs`, `/telemetry`, `/engine`. Pełna lista w [`docs/gameplay-and-commands.md`](./docs/gameplay-and-commands.md).
 
 ---
 

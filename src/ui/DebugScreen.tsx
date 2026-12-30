@@ -38,6 +38,7 @@ const DebugScreen: React.FC = () => {
     const schedRef = useRef<HTMLSpanElement>(null);
     const postRef = useRef<HTMLSpanElement>(null);
     const batchRef = useRef<HTMLSpanElement>(null);
+    const teleRef = useRef<HTMLSpanElement>(null);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
@@ -101,6 +102,10 @@ const DebugScreen: React.FC = () => {
             }
             if (batchRef.current) {
                 batchRef.current.textContent = (globalThis as any).__minecraftBatchStats || '0 batched';
+            }
+            if (teleRef.current) {
+                const tel = (globalThis as any).__minecraftEngineTelemetry;
+                teleRef.current.textContent = tel ? `+${tel.blocksPlaced} / -${tel.blocksBroken}` : '+0 / -0';
             }
             if (xyzRef.current) xyzRef.current.textContent = `${x.toFixed(2)} / ${y.toFixed(2)} / ${z.toFixed(2)}`;
             if (blockRef.current) blockRef.current.textContent = `${Math.floor(x)} ${Math.floor(y)} ${Math.floor(z)}`;
@@ -174,6 +179,7 @@ const DebugScreen: React.FC = () => {
                 <p>Kernel: <strong ref={wasmRef}>JS fallback</strong></p>
                 <p>Shaders: <span ref={shaderRef}>On-demand</span> | Post: <span ref={postRef}>Off</span></p>
                 <p>Async: <span ref={schedRef}>Idle</span> | Batch: <span ref={batchRef}>0 batched</span></p>
+                <p>Telemetry: <span ref={teleRef}>+0 / -0</span></p>
                 <p>Max Texture: {maxTex}px</p>
                 {(performance as any).memory && <p>Memory: <span ref={memRef}>0 / 0</span></p>}
                 <p>&nbsp;</p>

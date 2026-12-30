@@ -13,6 +13,13 @@ export interface TerrainKernel {
     computeChunkSolidCount: () => number;
     computeChunkChecksum: () => number;
     countExposedColumns: () => number;
+    packBlockIndex: (x: number, y: number, z: number) => number;
+    computeLightingLevel: (sunlight: number, blockLight: number) => number;
+    computeFallDamage: (fallDistance: number) => number;
+    computeArmorReduction: (damage: number, armorPoints: number) => number;
+    computeMiningTime: (hardness: number, toolTier: number, efficiencyLevel: number, isCorrectTool: boolean) => number;
+    computeExplosionFalloff: (distance: number, power: number) => number;
+    isFlammableBlock: (id: number) => boolean;
     isChunkEmpty: () => boolean;
     computeColumnHeightmap: () => Int16Array;
     computeVertexAO: (s1: number, s2: number, c: number) => number;
@@ -62,6 +69,13 @@ export function initializeTerrainKernel(): Promise<TerrainKernel> {
             const computeChunkSolidCount = ex.computeChunkSolidCount;
             const computeChunkChecksum = ex.computeChunkChecksum;
             const countExposedColumns = ex.countExposedColumns;
+            const packBlockIndex = ex.packBlockIndex;
+            const computeLightingLevel = ex.computeLightingLevel;
+            const computeFallDamage = ex.computeFallDamage;
+            const computeArmorReduction = ex.computeArmorReduction;
+            const computeMiningTime = ex.computeMiningTime;
+            const computeExplosionFalloff = ex.computeExplosionFalloff;
+            const isFlammableBlock = ex.isFlammableBlock;
             const isChunkEmpty = ex.isChunkEmpty;
             const computeColumnHeightmap = ex.computeColumnHeightmap;
             const computeVertexAO = ex.computeVertexAO;
@@ -82,6 +96,13 @@ export function initializeTerrainKernel(): Promise<TerrainKernel> {
                 typeof computeChunkSolidCount !== 'function' ||
                 typeof computeChunkChecksum !== 'function' ||
                 typeof countExposedColumns !== 'function' ||
+                typeof packBlockIndex !== 'function' ||
+                typeof computeLightingLevel !== 'function' ||
+                typeof computeFallDamage !== 'function' ||
+                typeof computeArmorReduction !== 'function' ||
+                typeof computeMiningTime !== 'function' ||
+                typeof computeExplosionFalloff !== 'function' ||
+                typeof isFlammableBlock !== 'function' ||
                 typeof isChunkEmpty !== 'function' ||
                 typeof computeColumnHeightmap !== 'function' ||
                 typeof computeVertexAO !== 'function' ||
@@ -168,6 +189,14 @@ export function initializeTerrainKernel(): Promise<TerrainKernel> {
                 computeChunkSolidCount: () => Number(computeChunkSolidCount()),
                 computeChunkChecksum: () => Number(computeChunkChecksum()) >>> 0,
                 countExposedColumns: () => Number(countExposedColumns()),
+                packBlockIndex: (x, y, z) => Number(packBlockIndex(x, y, z)),
+                computeLightingLevel: (sunlight, blockLight) => Number(computeLightingLevel(sunlight, blockLight)),
+                computeFallDamage: (fallDistance) => Number(computeFallDamage(fallDistance)),
+                computeArmorReduction: (damage, armorPoints) => Number(computeArmorReduction(damage, armorPoints)),
+                computeMiningTime: (hardness, toolTier, efficiencyLevel, isCorrectTool) =>
+                    Number(computeMiningTime(hardness, toolTier, efficiencyLevel, isCorrectTool ? 1 : 0)),
+                computeExplosionFalloff: (distance, power) => Number(computeExplosionFalloff(distance, power)),
+                isFlammableBlock: (id) => Number(isFlammableBlock(id)) === 1,
                 isChunkEmpty: () => Number(isChunkEmpty()) === 1,
                 computeColumnHeightmap: () => {
                     ensureViews();

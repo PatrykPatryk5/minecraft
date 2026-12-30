@@ -93,11 +93,12 @@ export class ConnectionManager {
     private async fetchConfig() {
         try {
             const res = await fetch('/api/config');
+            if (!res.ok) return;
             const data = await res.json();
             this.config = data.peer;
             console.log('[MP] Fetched IceServers config.');
-        } catch (e) {
-            console.warn('[MP] Could not fetch config, using defaults.');
+        } catch {
+            console.debug('[MP] No relay /api/config endpoint; using default IceServers.');
         }
     }
 

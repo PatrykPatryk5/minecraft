@@ -32,6 +32,26 @@ Wszystkie istotne zmiany w projekcie **Minecraft R3F** (Made by **MUZYKANT TEAM*
   - Woda i lawa w całości na GPU z dwuoktawową kaustyką i odbiciem Fresnela (`src/environment/WaterSurface.tsx`).
   - Oświetlenie pośrednie terenu inspirowane shaderami BSL, rim-light krawędziowy i perspektywa atmosferyczna (`src/world/terrainMaterial.ts`).
 - **Kernel AssemblyScript WASM v5** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, `5.90 kB`, gzip `2.79 kB`): batchowe wysokości, jaskinie, bedrock, lawa, 9 rodzajów rud, powierzchnia, woda do poziomu morza, skan źródeł światła oraz szum biomów modów (`noiseMode: "wasm-value"`).
+- **Generator świata (`src/core/terrainGen.ts`)**:
+  - Deterministyczna siatka regionów `isStructureRegionChunk` (koniec z klastrami; chatka wiedźmy teraz maks. 1 na `18×18` chunków).
+  - Rozbudowane wioski (dom `7×7`, skrzyżowanie dróg, latarnia uliczna, studnia wiejska).
+  - Nowe parametry `getHeight()`: erozja (`erosion`), grzbiety górskie (`ridge`), `weirdness` oraz żłobienie dolin/rzek (`riverCarve`).
+- **Plugin Registry (`src/core/pluginRegistry.ts`)** i rozbudowany **`engineScheduler.ts`**: adaptacyjny budżet klatki (`setAdaptiveBudget`), telemetria wolnych zadań (`getSchedulerMetrics`) oraz cooperative runner `scheduleChunkedTask()`.
+- **6 nowych struktur**: opuszczone obozowisko (`15×15`, `45%`), kapliczka kryształowa (`19×19`, `40%`), oaza pustynna (`12×12`, `50%`), starożytne ruiny (`17×17`, `42%`), chata myśliwego w tajdze (`16×16`, `48%`) i latająca wyspa (`22×22`, `30%`).
+- **Mod Engine SDK (`src/mods/modSdk.ts`)**: globalne, bezpieczne API `globalThis.__minecraftModAPI` udostępniające modom `events` (Pub/Sub), `plugins` (`pluginRegistry` z prefiksem `mod:<id>:`), `scheduler` (`schedule` / `scheduleChunked` / `metrics`) oraz odczyt stanu świata.
+- **Mod WASM API v7** (`src/mods/types.ts`, `wasmApi.ts`, `registry.ts`): nowy hook `structure_density_offset(cx, cz, biome_id)` (`-25..25`).
+- **Kernel AssemblyScript WASM v9** (`wasm/terrainKernel.ts` → `terrainKernel.wasm`, `7.40 kB`, gzip `3.52 kB`): dodano `packBlockIndex`, `computeLightingLevel`, `computeFallDamage`, `computeArmorReduction`, `isFlammableBlock`, `computeMiningTime`, `computeExplosionFalloff`.
+- **WASM podpięty w fizyce i walce**: `computeFallDamage` w `src/player/Player.tsx`, `computeArmorReduction` w `src/store/gameStore.ts` (`takeDamage`) oraz `isFlammableBlock` w `src/core/worldTick.ts`.
+- **Mod Engine SDK v2 (`src/mods/modSdk.ts`)**: `events.once()`, `scheduler.cancel()`, `world.getBlock/setBlock/spawnMob/sendChat/getHealth/damagePlayer` oraz `wasm.getKernel()/getStatus()`.
+- **Zdarzenia silnika (`src/core/engineEvents.ts`)**: dodano `player:damaged` i `player:died`, zliczane również przez `core.telemetry`.
+- **Optymalizacja `worldTick.ts`**: wyeliminowano alokację `Object.keys(s.chunks)` co `50 ms` przy niezmienionym chunku gracza (kluczowe przy zasięgu do `64` chunków).
+- **Wbudowane pluginy silnika** (`src/core/builtinPlugins.ts`): `core.telemetry` + adaptacyjny **`core.fpsGovernor`** dynamicznie skalujący rzeczywisty budżet `requestDrain()` w `engineScheduler.ts` (`1.5 / 3.5 / 6.0 ms`), z pełnym cyklem życia (`initEnginePlugins` + `EnginePluginTicker`).
+- **24 nowe moby** (`src/mobs/MobSystem.ts` + `MobRenderer.tsx`, wszystkie dostępne pod `/summon`, łącznie **40 mobów**): `fox`, `bee`, `slime`, `rabbit`, `axolotl`, `panda`, `llama`, `turtle`, `goat`, `horse`, `camel`, `frog`, `dolphin`, `mooshroom`, `parrot`, `cat`, `squid`, `bat`, `ocelot`, `husk`, `stray`, `phantom`, `allay`, `warden`.
+- **Nowa struktura**: rzadki **Ruined Nether Portal** (`18×18`, `36%`) — obsydianowy łuk bez jednego rogu, podłoga z netherracku i magmy, blok złota, skrzynia i latarnia (łącznie **16 struktur**).
+- **Atmosferyczna poświata księżyca** (`moonHaloRef`) w `DayNightCycle.tsx`.
+- **Zewnętrzna złota korona słońca** (`sunCoronaRef`) w `DayNightCycle.tsx` i **wariant farmerski wiosek** (nawadniane pole pszenicy + snopek siana) w `terrainGen.ts`.
+- **Launcher (`src/ui/MainMenu.tsx`)**: nowe splash teksty v4.0.0, szybkie presety seeda (`Alpy`, `Pustynia`, `Wyspy`, `Tajga`), podgląd seeda w tooltipie i przycisk usuwania zapisu (`🗑`).
+- **Event Bus (`src/core/engineEvents.ts`)**: typowany system zdarzeń silnika (`onEngineEvent` / `emitEngineEvent`) z zerowym narzutem przy braku subskrybentów.
 - **Nowe struktury świata**: wioski (równiny/pustynie), piramida pustynna, zrujnowany portal Netheru, śnieżne igloo, chatka wiedźmy, świątynia w dżungli, wieża obserwacyjna, studnia pustynna, kapliczka oceaniczna.
 - **Nowe moby i AI**: `villager`, `iron_golem`, `witch`, `pillager`, `polar_bear` z własnymi dźwiękami (`villager_hmm`, `witch_laugh`, `golem_hit`, `crossbow`), miękką separacją tłumu i ulepszonym pathfindingiem A\*.
 - **System audio + eksperymentalne MP3/WAV/OGG**:
@@ -44,7 +64,7 @@ Wszystkie istotne zmiany w projekcie **Minecraft R3F** (Made by **MUZYKANT TEAM*
   - Po połączeniu host automatycznie uruchamia świat, a klient synchronizuje seed, czas dnia i teleportuje się obok hosta.
   - Synchronizacja bloków (z ochroną `fromNetwork = true`), pozycji, wymiarów oraz czatu podpięta w `gameStore.ts` i `ChatBox.tsx`.
   - Panel hostowania/dołączania **w środku gry** (`PauseMenu.tsx`) oraz przyciski kopiowania kodu.
-- **Rozbudowany system modów (WASM API v6)**:
+- **Rozbudowany system modów (WASM API v7)**:
   - Do `32` włączonych modów, `16` biomów, `32` bloków (`1000–1127`), `128` dropów, `64` receptur, `64` receptur pieca, `64` tekstur, `32` eksperymentalnych plików `audioOverrides`.
   - Metadane manifestu: `author`, `homepage`, `license`, `tags`.
   - Nowy hook WASM v6: `flora_density_offset(x, z, biome_id)`.

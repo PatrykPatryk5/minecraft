@@ -12,6 +12,13 @@
  */
 
 import { create } from 'zustand';
+import { emitEngineEvent } from '../core/engineEvents';
+import { initializeTerrainKernel } from '../core/terrainKernel';
+
+let wasmComputeArmorReduction: ((damage: number, armorPoints: number) => number) | null = null;
+void initializeTerrainKernel()
+    .then((k) => { wasmComputeArmorReduction = k.computeArmorReduction; })
+    .catch(() => {});
 import { BlockType, DEFAULT_HOTBAR, EMPTY_HOTBAR, BLOCK_DATA } from '../core/blockTypes';
 import { saveChunk, savePlayerState, loadPlayerState, clearAllChunks, clearPlayerState, PlayerSaveState } from '../core/storage';
 import { blockIndex, CHUNK_VOLUME, MAX_HEIGHT } from '../core/terrainGen';
@@ -839,6 +846,11 @@ const useGameStore = create<GameState>((set, get) => ({
                 for (const b of blocks) direct.sendBlockUpdate(b.x, b.y, b.z, b.typeId);
             });
         }
+        if (blocks.length <= 16) {
+            for (const b of blocks) {
+                emitEngineEvent('block:placed', { x: b.x, y: b.y, z: b.z, blockId: b.typeId });
+            }
+        }
     },
 
     weather: 'clear' as 'clear' | 'rain' | 'thunder',
@@ -1115,6 +1127,11 @@ const useGameStore = create<GameState>((set, get) => ({
                 }
             });
         }
+        if (blocks.length <= 16) {
+            for (const [x, y, z] of blocks) {
+                emitEngineEvent('block:broken', { x, y, z, blockId: 0 });
+            }
+        }
     },
 
     bumpVersion: (cx, cz) => {
@@ -1225,21 +1242,38 @@ const useGameStore = create<GameState>((set, get) => ({
             if (armor.boots.id) armorPoints += BLOCK_DATA[armor.boots.id]?.armorPoints || 0;
         }
 
-        const reduction = options.ignoreArmor ? 1 : (1 - (armorPoints * 0.04));
-        const finalDamage = Math.max(options.ignoreArmor ? 0.5 : 1, amount * reduction);
+        const reducedAmount = options.ignoreArmor
+            ? amount
+            : (wasmComputeArmorReduction
+                ? wasmComputeArmorReduction(amount, armorPoints)
+                : amount * (1 - armorPoints * 0.04));
+        const finalDamage = Math.max(options.ignoreArmor ? 0.5 : 1, reducedAmount);
 
         const currentHealth = get().health;
         const currentAbsorb = get().absorption;
+        let remainingHealth = currentHealth;
 
         if (currentAbsorb > 0) {
             if (finalDamage <= currentAbsorb) {
                 get().setAbsorption(currentAbsorb - finalDamage);
             } else {
+                remainingHealth = Math.max(0, currentHealth - (finalDamage - currentAbsorb));
                 get().setAbsorption(0);
                 get().setHealth(currentHealth - (finalDamage - currentAbsorb), options.source);
             }
         } else {
+            remainingHealth = Math.max(0, currentHealth - finalDamage);
             get().setHealth(currentHealth - finalDamage, options.source);
+        }
+
+        emitEngineEvent('player:damaged', {
+            amount,
+            finalDamage,
+            source: options.source,
+            remainingHealth,
+        });
+        if (remainingHealth <= 0) {
+            emitEngineEvent('player:died', { source: options.source });
         }
 
         // Damage armor durability
@@ -1918,6 +1952,7 @@ const useGameStore = create<GameState>((set, get) => ({
         if (s.dimension === d) return {};
 
         const oldDim = s.dimension;
+        emitEngineEvent('dimension:changed', { from: oldDim, to: d });
         // Save current state
         const savedChunks = { ...s.chunks };
         const savedLights = { ...s.lightSources };

@@ -324,7 +324,7 @@ export function parseModManifest(value: unknown): ModManifest {
     const translations = validateTranslations(rawTranslations, id);
     if (wasmApiVersion !== undefined && wasmApiVersion !== 1 && wasmApiVersion !== 2 &&
         wasmApiVersion !== 3 && wasmApiVersion !== 4 && wasmApiVersion !== 5 &&
-        wasmApiVersion !== MOD_WASM_API_VERSION) {
+        wasmApiVersion !== 6 && wasmApiVersion !== MOD_WASM_API_VERSION) {
         throw new Error(`Nieobsługiwana wersja API WASM (obsługiwane 1–${MOD_WASM_API_VERSION}).`);
     }
     if (biomes !== undefined && (!Array.isArray(biomes) || biomes.length > MAX_MOD_BIOMES)) {
@@ -641,7 +641,7 @@ export function createModManifestTemplate(): ModManifest {
         id: 'example.starter_mod',
         version: '1.0.0',
         name: 'Starter Mod',
-        description: 'Przykładowy szablon moda kompatybilny z WASM API v6.',
+        description: 'Przykładowy szablon moda kompatybilny z WASM API v7.',
         author: 'Twoja nazwa',
         license: 'MIT',
         tags: ['worldgen', 'blocks', 'recipes'],

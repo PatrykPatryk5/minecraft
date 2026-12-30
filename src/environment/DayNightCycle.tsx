@@ -94,9 +94,13 @@ const DayNightCycle: React.FC = () => {
     const skyRef = useRef<THREE.Mesh>(null);
     const sunRef = useRef<THREE.Mesh>(null);
     const sunHaloRef = useRef<THREE.Mesh>(null);
+    const sunCoronaRef = useRef<THREE.Mesh>(null);
     const moonRef = useRef<THREE.Mesh>(null);
+    const moonHaloRef = useRef<THREE.Mesh>(null);
     const celestialGeometry = useMemo(() => new THREE.SphereGeometry(8, 24, 16), []);
     const sunHaloGeometry = useMemo(() => new THREE.SphereGeometry(22, 16, 12), []);
+    const sunCoronaGeometry = useMemo(() => new THREE.SphereGeometry(52, 16, 12), []);
+    const moonHaloGeometry = useMemo(() => new THREE.SphereGeometry(18, 16, 12), []);
     const sunMaterial = useMemo(() => new THREE.MeshBasicMaterial({
         color: '#fff6db',
         toneMapped: false,
@@ -111,8 +115,26 @@ const DayNightCycle: React.FC = () => {
         toneMapped: false,
         fog: false,
     }), []);
+    const sunCoronaMaterial = useMemo(() => new THREE.MeshBasicMaterial({
+        color: '#ffd080',
+        transparent: true,
+        opacity: 0.09,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+        fog: false,
+    }), []);
     const moonMaterial = useMemo(() => new THREE.MeshBasicMaterial({
         color: '#c6d9ff',
+        toneMapped: false,
+        fog: false,
+    }), []);
+    const moonHaloMaterial = useMemo(() => new THREE.MeshBasicMaterial({
+        color: '#9dbcf0',
+        transparent: true,
+        opacity: 0.16,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
         toneMapped: false,
         fog: false,
     }), []);
@@ -147,12 +169,16 @@ const DayNightCycle: React.FC = () => {
     useEffect(() => () => {
         celestialGeometry.dispose();
         sunHaloGeometry.dispose();
+        sunCoronaGeometry.dispose();
         sunMaterial.dispose();
         sunHaloMaterial.dispose();
+        sunCoronaMaterial.dispose();
+        moonHaloGeometry.dispose();
         moonMaterial.dispose();
+        moonHaloMaterial.dispose();
         skyGeometry.dispose();
         skyMaterial.dispose();
-    }, [celestialGeometry, sunHaloGeometry, sunMaterial, sunHaloMaterial, moonMaterial, skyGeometry, skyMaterial]);
+    }, [celestialGeometry, sunHaloGeometry, sunCoronaGeometry, moonHaloGeometry, sunMaterial, sunHaloMaterial, sunCoronaMaterial, moonMaterial, moonHaloMaterial, skyGeometry, skyMaterial]);
 
     const timeRef = useRef(useGameStore.getState().dayTime);
     const lastStoreUpdate = useRef(0);
@@ -229,6 +255,10 @@ const DayNightCycle: React.FC = () => {
                 sunHaloRef.current.position.copy(sunRef.current.position);
                 sunHaloRef.current.visible = sunRef.current.visible;
             }
+            if (sunCoronaRef.current) {
+                sunCoronaRef.current.position.copy(sunRef.current.position);
+                sunCoronaRef.current.visible = sunRef.current.visible;
+            }
         }
         if (moonRef.current) {
             moonRef.current.position.set(
@@ -237,6 +267,10 @@ const DayNightCycle: React.FC = () => {
                 playerPos[2] - Math.sin(angle + Math.PI * 0.5) * skyDistance,
             );
             moonRef.current.visible = isOverworld && sunY < 15;
+            if (moonHaloRef.current) {
+                moonHaloRef.current.position.copy(moonRef.current.position);
+                moonHaloRef.current.visible = moonRef.current.visible;
+            }
         }
 
         const sunHeight = Math.sin(angle);
@@ -386,7 +420,9 @@ const DayNightCycle: React.FC = () => {
                 <>
                     <mesh ref={sunRef} geometry={celestialGeometry} material={sunMaterial} frustumCulled={false} />
                     <mesh ref={sunHaloRef} geometry={sunHaloGeometry} material={sunHaloMaterial} frustumCulled={false} />
+                    <mesh ref={sunCoronaRef} geometry={sunCoronaGeometry} material={sunCoronaMaterial} frustumCulled={false} />
                     <mesh ref={moonRef} geometry={celestialGeometry} material={moonMaterial} frustumCulled={false} />
+                    <mesh ref={moonHaloRef} geometry={moonHaloGeometry} material={moonHaloMaterial} frustumCulled={false} />
                 </>
             )}
             <group ref={nightStarsRef} visible={false}>
@@ -399,8 +435,8 @@ const DayNightCycle: React.FC = () => {
                 position={[sunX, sunY, sunZ]}
                 intensity={0.8}
                 castShadow={useShadows}
-                shadow-bias={-0.00015}
-                shadow-normalBias={0.01}
+                shadow-bias={-0.00035}
+                shadow-normalBias={0.045}
                 shadow-radius={profile.shadowRadius || 2}
                 shadow-mapSize={[shadowMapSize, shadowMapSize]}
             >
